@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v4</title>
+<title>Mein Fahrplan · v5</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -110,7 +110,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v4</small></h1>
+  <h1>Mein Fahrplan <small>v5</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -159,6 +159,12 @@
   <p>Google Kalender → Einstellungen → dein Kalender → „Kalender integrieren“ → „Geheime Adresse im iCal-Format“. Die Adresse bleibt nur in diesem Browser gespeichert. Damit sie geladen werden kann, muss die Seite über <code>fahrplan_server.py</code> laufen (nicht per Doppelklick).</p>
   <label>Zuhause-Haltestellen (Ziel für „Nach Hause“)</label>
   <div class="chk" id="homeChk"></div>
+  <label>Heimnetz (Zuhause-Erkennung)</label>
+  <div class="sub" id="homeNetInfo" style="font-size:13px">…</div>
+  <div class="row" style="justify-content:flex-start;margin-top:6px">
+    <button class="btn" id="homeNetSet" type="button">Dieses Netz ist mein Zuhause</button>
+    <button class="btn" id="homeNetForget" type="button">Heimnetz vergessen</button>
+  </div>
   <label for="kwSchool">Stichwort Berufsschule</label>
   <input type="text" id="kwSchool">
   <label for="kwOff">Stichwort Urlaub (mehrere mit Komma)</label>
@@ -176,7 +182,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v4';
+const VERSION = 'v5';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -759,7 +765,40 @@ async function walkInfo(c, keys) {
   return results.sort((a, b) => a.min - b.min)[0];
 }
 
-async function goTo(dest) {
+/* ---------- Zuhause erkennen ---------- */
+const IS_KAMISTATION = ['localhost', '127.0.0.1', '::1', '[::1]'].includes(location.hostname) || /kamistation/i.test(location.hostname);
+async function publicIp() {
+  try {
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 4000);
+    const j = await (await fetch('https://api.ipify.org?format=json', { signal: ctl.signal, cache: 'no-store' })).json();
+    clearTimeout(t); return j.ip || null;
+  } catch { return null; }
+}
+function homeCoords() {
+  const ks = settings().home.filter(k => S[k] && S[k].x);
+  if (!ks.length) return null;
+  const lat = ks.reduce((a, k) => a + S[k].y, 0) / ks.length / 1e6, lon = ks.reduce((a, k) => a + S[k].x, 0) / ks.length / 1e6;
+  return { latitude: lat, longitude: lon, accuracy: 50 };
+}
+function learnHomeIp(ip) { if (ip) store.set('homeIp', { ip, at: Date.now() }); }
+// Liefert { coords, atHome, how }
+async function locate(force) {
+  const hc = homeCoords();
+  if (!force && hc) {
+    if (IS_KAMISTATION) { publicIp().then(learnHomeIp); return { coords: hc, atHome: true, how: 'erkannt über KamiStation' }; }
+    const saved = store.get('homeIp', null), ip = await publicIp();
+    if (ip && saved && saved.ip === ip) return { coords: hc, atHome: true, how: 'erkannt über dein Heim-WLAN' };
+    const c = await getPosition();
+    // per GPS nah an einer Zuhause-Haltestelle -> zuhause, Heimnetz merken
+    const dHome = Math.min(...settings().home.filter(k => S[k] && S[k].x).map(k => distM(c.latitude, c.longitude, S[k].y / 1e6, S[k].x / 1e6)));
+    if (dHome < 250 && (c.accuracy || 9999) < 150) { learnHomeIp(ip); return { coords: c, atHome: true, how: 'erkannt per GPS' }; }
+    return { coords: c, atHome: false, how: 'GPS' };
+  }
+  const c = await getPosition();
+  return { coords: c, atHome: false, how: 'GPS' };
+}
+
+async function goTo(dest, force = false) {
   homeState.dest = dest;
   document.querySelectorAll('#goSeg button').forEach(b => b.classList.toggle('on', b.dataset.go === dest));
   $('#goTitle').textContent = DESTS[dest].title;
@@ -767,7 +806,8 @@ async function goTo(dest) {
   card.classList.add('show'); card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   box.innerHTML = '<div class="sub">Bestimme deinen Standort…</div>';
   try {
-    homeState.coords = await getPosition();
+    const loc = await locate(force);
+    homeState.coords = loc.coords; homeState.atHome = loc.atHome; homeState.how = loc.how;
     box.innerHTML = '<div class="sub">Suche Haltestellen in der Nähe…</div>';
     const [stops, walk] = await Promise.all([nearbyStops(homeState.coords), walkInfo(homeState.coords, DESTS[dest].stops())]);
     homeState.stops = stops; homeState.walk = walk; homeState.sel = 0;
@@ -790,7 +830,12 @@ async function renderHome() {
   const stop = homeState.stops[homeState.sel];
   const chips = '<div class="near">' + homeState.stops.slice(0, 4).map((s, i) =>
     `<button data-near="${i}" class="${i === homeState.sel ? 'on' : ''}">${esc(s.name)} · ${s.dist} m</button>`).join('') + '</div>';
-  let head = `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips;
+  const acc = homeState.coords && homeState.coords.accuracy;
+  const locLine = homeState.atHome
+    ? `<div class="sub">Standort: <b class="ok">Zuhause</b> (${esc(homeState.how)}) · <a href="#" id="notHome">Ich bin nicht zuhause</a></div>`
+    : `<div class="sub">Standort: ${esc(homeState.how)}${acc ? ` (± ${fmtDist(acc)})` : ''}${acc > 1000 ? ' – <span class="warn">sehr ungenau, Haltestellen evtl. falsch</span>' : ''} · <a href="#" id="isHome">Ich bin zuhause</a></div>`;
+  let head = locLine + `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips;
+  if (homeState.atHome && homeState.dest === 'home') { box.innerHTML = locLine + '<div class="ok" style="font-weight:600">Du bist zuhause.</div>'; return; }
   const startKey = keyByName(stop.name);
   if (startKey && destKeys.includes(startKey)) {
     box.innerHTML = walkHtml(null) + head + `<div class="ok" style="font-weight:600">${esc(D.here)}</div>`; return;
@@ -855,7 +900,11 @@ function optHtml(o, best) {
 
 $('#goSeg').onclick = e => { const b = e.target.closest('[data-go]'); if (b) goTo(b.dataset.go); };
 $('#homeClose').onclick = () => { $('#homeCard').classList.remove('show'); document.querySelectorAll('#goSeg button').forEach(b => b.classList.remove('on')); };
-$('#home').addEventListener('click', e => { const b = e.target.closest('[data-near]'); if (b) { homeState.sel = +b.dataset.near; renderHome(); } });
+$('#home').addEventListener('click', e => {
+  const b = e.target.closest('[data-near]'); if (b) { homeState.sel = +b.dataset.near; renderHome(); return; }
+  if (e.target.id === 'notHome') { e.preventDefault(); goTo(homeState.dest, true); }
+  if (e.target.id === 'isHome') { e.preventDefault(); publicIp().then(ip => { learnHomeIp(ip); goTo(homeState.dest); }); }
+});
 
 /* =========================================================
    Ablauf
@@ -891,11 +940,16 @@ $('#refreshBtn').onclick = () => refresh(true);
 function openSettings() {
   const st = settings();
   $('#icsUrl').value = st.icsUrl; $('#kwSchool').value = st.kwSchool; $('#kwOff').value = st.kwOff; $('#testOut').textContent = '';
+  const hip = store.get('homeIp', null);
+  $('#homeNetInfo').textContent = IS_KAMISTATION ? 'Diese Seite läuft auf KamiStation – hier giltst du immer als zuhause.' + (hip ? ` Gespeichertes Heimnetz: ${hip.ip}` : '')
+    : hip ? `Gespeichertes Heimnetz: ${hip.ip} (seit ${new Date(hip.at).toLocaleDateString('de-DE')})` : 'Noch kein Heimnetz gespeichert. Tippe zuhause im WLAN auf den Knopf.';
   $('#homeChk').innerHTML = Object.keys(S).map(k => `<label><input type="checkbox" value="${k}" ${st.home.includes(k) ? 'checked' : ''}> ${esc(S[k].name)}</label>`).join('');
   $('#settings').showModal();
 }
 $('#settingsBtn').onclick = openSettings;
 $('#closeSettings').onclick = () => $('#settings').close();
+$('#homeNetSet').onclick = async () => { $('#homeNetInfo').textContent = 'Ermittle Netz…'; const ip = await publicIp(); if (ip) { learnHomeIp(ip); $('#homeNetInfo').textContent = `Gespeichert: ${ip} gilt jetzt als Zuhause.`; } else $('#homeNetInfo').textContent = 'Netz konnte nicht ermittelt werden.'; };
+$('#homeNetForget').onclick = () => { try { localStorage.removeItem('mf_homeIp'); } catch {} $('#homeNetInfo').textContent = 'Heimnetz vergessen.'; };
 $('#saveSettings').onclick = () => {
   const home = [...document.querySelectorAll('#homeChk input:checked')].map(i => i.value);
   store.set('settings', { icsUrl: $('#icsUrl').value.trim(), kwSchool: $('#kwSchool').value.trim() || 'Berufsschule', kwOff: $('#kwOff').value.trim() || 'Urlaub', home: home.length ? home : DEFAULT_SETTINGS.home });
