@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v3</title>
+<title>Mein Fahrplan · v4</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -79,8 +79,12 @@
   .tag{font-size:11px;color:var(--muted)}
   .err{color:var(--bad);font-size:13px}
   .more{align-self:flex-start;font-size:12px;padding:3px 9px}
-  .homebtn{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700}
-  .homebtn:hover{filter:brightness(1.1)}
+  .goseg{border-color:var(--accent)}
+  .goseg button{color:var(--accent);font-weight:700}
+  .goseg button.on,.goseg button:hover{background:var(--accent);color:#fff}
+  .walkbox{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline;padding:8px 12px;margin:4px 0 10px;border-radius:8px;background:var(--bg)}
+  .walkbox .big{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+  .walkwin{color:var(--ok);font-weight:700}
   #homeCard{display:none;border-color:var(--accent)}
   #homeCard.show{display:block}
   .near{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
@@ -106,12 +110,14 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v3</small></h1>
+  <h1>Mein Fahrplan <small>v4</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
   <input type="date" id="dateInp" title="Datum wählen">
-  <button class="btn homebtn" id="homeBtn" title="Vom aktuellen Standort nach Hause">⌂ Nach Hause</button>
+  <div class="seg goseg" id="goSeg" title="Vom aktuellen Standort aus">
+    <button data-go="home">⌂ Nach Hause</button><button data-go="school">Zur Schule</button><button data-go="work">Zur Arbeit</button>
+  </div>
   <span class="spacer"></span>
   <span class="status" id="status">–</span>
   <button class="btn" id="refreshBtn" title="Neu laden">↻</button>
@@ -120,7 +126,7 @@
 
 <main>
   <section class="card" id="homeCard">
-    <div class="daybar"><h2 style="margin:0">Nach Hause</h2><span class="spacer"></span><button class="icon" id="homeClose" title="Schließen">✕</button></div>
+    <div class="daybar"><h2 style="margin:0" id="goTitle">Nach Hause</h2><span class="spacer"></span><button class="icon" id="homeClose" title="Schließen">✕</button></div>
     <div id="home"></div>
   </section>
 
@@ -170,24 +176,24 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
 
 // Haltestellen (HAFAS-IDs, aus der nah.sh-Auskunft ermittelt)
 const S = {
-  klausdorfer: { id: '9049123', name: 'Kiel Klausdorfer Weg/Ostring' },
-  karlstal:    { id: '9049115', name: 'Kiel Karlstal' },
-  werft:       { id: '9049111', name: 'Kiel KVG-Betriebshof Werftstraße' },
-  ellerbekBf:  { id: '9049315', name: 'Kiel-Ellerbek' },
-  hbf:         { id: '9049079', name: 'Kiel Hbf' },
-  langseeBahn: { id: '9049232', name: 'Kiel Schulen am Langsee (Bahn)' },
-  langseeBus:  { id: '9048963', name: 'Kiel Bf. Schulen am Langsee (Bus)', hname: 'Kiel Bf. Schulen am Langsee' },
-  nissen:      { id: '9049185', name: 'Kiel Nissenstraße' },
-  hummel:      { id: '9049094', name: 'Kiel Hummelwiese' },
-  projens:     { id: '9049334', name: 'Kiel-Wik Projensdorfer Gehölz' },
-  ellMarkt:    { id: '9049027', name: 'Kiel Ellerbeker Markt' },
+  klausdorfer: { id: '9049123', x: 10177695, y: 54319351, name: 'Kiel Klausdorfer Weg/Ostring' },
+  karlstal:    { id: '9049115', x: 10144525, y: 54310811, name: 'Kiel Karlstal' },
+  werft:       { id: '9049111', x: 10138933, y: 54310640, name: 'Kiel KVG-Betriebshof Werftstraße' },
+  ellerbekBf:  { id: '9049315', x: 10170072, y: 54314119, name: 'Kiel-Ellerbek' },
+  hbf:         { id: '9049079', x: 10131427, y: 54314209, name: 'Kiel Hbf' },
+  langseeBahn: { id: '9049232', x: 10156966, y: 54307206, name: 'Kiel Schulen am Langsee (Bahn)' },
+  langseeBus:  { id: '9048963', x: 10158629, y: 54306550, name: 'Kiel Bf. Schulen am Langsee (Bus)', hname: 'Kiel Bf. Schulen am Langsee' },
+  nissen:      { id: '9049185', x: 10179726, y: 54317562, name: 'Kiel Nissenstraße' },
+  hummel:      { id: '9049094', x: 10128002, y: 54311117, name: 'Kiel Hummelwiese' },
+  projens:     { id: '9049334', x: 10106617, y: 54364468, name: 'Kiel-Wik Projensdorfer Gehölz' },
+  ellMarkt:    { id: '9049027', x: 10169703, y: 54323450, name: 'Kiel Ellerbeker Markt' },
 };
 
 // Deine Von-Nach-Favoriten von nah.sh (Reihenfolge wie dort)
@@ -225,7 +231,13 @@ const COMMUTES = {
 };
 
 const DEFAULT_SETTINGS = { icsUrl: '', kwSchool: 'Berufsschule', kwOff: 'Urlaub', home: ['nissen', 'klausdorfer'] };
-const MIN_CHG = 5; // Mindest-Umstiegszeit in Minuten für „Nach Hause“
+const MIN_CHG = 5; // Mindest-Umstiegszeit in Minuten (Nach Hause / Schule / Arbeit)
+// Ziele für die Standort-Buttons (Zuhause kommt aus den Einstellungen)
+const DESTS = {
+  home:   { title: 'Nach Hause',        here: 'Du bist schon an deiner Haltestelle zu Hause.', stops: () => settings().home },
+  school: { title: 'Zur Berufsschule',  here: 'Du bist schon an der Schule.',                  stops: () => ['langseeBus', 'langseeBahn'] },
+  work:   { title: 'Zur Arbeit',        here: 'Du bist schon an der Arbeit.',                  stops: () => ['projens'] },
+};
 
 /* =========================================================
    Hilfsfunktionen
@@ -719,44 +731,83 @@ async function tripsAny(depLid, toKey, when) {
   }).filter(Boolean);
 }
 
-let homeState = { stops: [], sel: 0, coords: null };
-async function goHome() {
+let homeState = { stops: [], sel: 0, coords: null, dest: 'home', walk: null };
+
+// Luftlinie in Metern
+function distM(lat1, lon1, lat2, lon2) {
+  const R = 6371000, toR = d => d * Math.PI / 180;
+  const a = Math.sin(toR(lat2 - lat1) / 2) ** 2 + Math.cos(toR(lat1)) * Math.cos(toR(lat2)) * Math.sin(toR(lon2 - lon1) / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+const fmtDist = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(1).replace('.', ',')} km`;
+const fmtDur = min => min < 60 ? `${min} min` : `${Math.floor(min / 60)}:${pad(min % 60)} h`;
+
+// Fußweg zum nächstgelegenen Ziel: echte Route über OpenStreetMap (FOSSGIS), sonst Schätzung
+async function walkInfo(c, keys) {
+  const cand = keys.filter(k => S[k] && S[k].x).map(k => ({ k, air: distM(c.latitude, c.longitude, S[k].y / 1e6, S[k].x / 1e6) }));
+  if (!cand.length) return null;
+  const results = await Promise.all(cand.map(async d => {
+    try {
+      const url = `https://routing.openstreetmap.de/routed-foot/route/v1/foot/${c.longitude.toFixed(6)},${c.latitude.toFixed(6)};${(S[d.k].x / 1e6).toFixed(6)},${(S[d.k].y / 1e6).toFixed(6)}?overview=false`;
+      const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+      const j = await (await fetch(url, { signal: ctl.signal })).json(); clearTimeout(t);
+      const r = j.routes && j.routes[0];
+      if (!r) throw new Error('keine Route');
+      return { ...d, dist: r.distance, min: Math.max(1, Math.round(r.duration / 60)), exact: true };
+    } catch { return { ...d, dist: d.air * 1.3, min: Math.max(1, Math.round(d.air * 1.3 / 75)), exact: false }; }
+  }));
+  return results.sort((a, b) => a.min - b.min)[0];
+}
+
+async function goTo(dest) {
+  homeState.dest = dest;
+  document.querySelectorAll('#goSeg button').forEach(b => b.classList.toggle('on', b.dataset.go === dest));
+  $('#goTitle').textContent = DESTS[dest].title;
   const card = $('#homeCard'), box = $('#home');
   card.classList.add('show'); card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   box.innerHTML = '<div class="sub">Bestimme deinen Standort…</div>';
   try {
     homeState.coords = await getPosition();
     box.innerHTML = '<div class="sub">Suche Haltestellen in der Nähe…</div>';
-    homeState.stops = await nearbyStops(homeState.coords);
-    homeState.sel = 0;
-    if (!homeState.stops.length) { box.innerHTML = '<div class="err">Keine Haltestelle im Umkreis von 1,5 km gefunden.</div>'; return; }
+    const [stops, walk] = await Promise.all([nearbyStops(homeState.coords), walkInfo(homeState.coords, DESTS[dest].stops())]);
+    homeState.stops = stops; homeState.walk = walk; homeState.sel = 0;
+    if (!homeState.stops.length) { box.innerHTML = walkHtml(null) + '<div class="err">Keine Haltestelle im Umkreis von 1,5 km gefunden.</div>'; return; }
     await renderHome();
   } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
+function walkHtml(bestArr) {
+  const w = homeState.walk; if (!w) return '';
+  const arrive = new Date(Date.now() + w.min * 60000);
+  const win = bestArr && arrive < bestArr ? `<span class="walkwin">Zu Fuß bist du ${minutes(bestArr - arrive)} min früher da</span>` : '';
+  return `<div class="walkbox"><span>Entfernung zu ${esc(S[w.k].name)}:</span><span class="big">${fmtDist(w.air)}</span><span class="sub">Luftlinie</span>
+    <span>Zu Fuß:</span><span class="big">${fmtDur(w.min)}</span><span class="sub">${fmtDist(w.dist)} ${w.exact ? 'Fußweg' : 'geschätzt'} · an ${hm(arrive)}</span>${win}</div>`;
+}
+
 async function renderHome() {
-  const box = $('#home'), st = settings();
-  const homeKeys = st.home.filter(k => S[k]);
+  const box = $('#home'), D = DESTS[homeState.dest];
+  const destKeys = D.stops().filter(k => S[k]);
   const stop = homeState.stops[homeState.sel];
   const chips = '<div class="near">' + homeState.stops.slice(0, 4).map((s, i) =>
     `<button data-near="${i}" class="${i === homeState.sel ? 'on' : ''}">${esc(s.name)} · ${s.dist} m</button>`).join('') + '</div>';
-  let html = `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips;
+  let head = `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips;
   const startKey = keyByName(stop.name);
-  if (startKey && homeKeys.includes(startKey)) {
-    box.innerHTML = html + '<div class="ok" style="font-weight:600">Du bist schon an deiner Haltestelle zu Hause.</div>'; return;
+  if (startKey && destKeys.includes(startKey)) {
+    box.innerHTML = walkHtml(null) + head + `<div class="ok" style="font-weight:600">${esc(D.here)}</div>`; return;
   }
-  box.innerHTML = html + '<div class="sub">Suche Verbindungen…</div>';
+  box.innerHTML = walkHtml(null) + head + '<div class="sub">Suche Verbindungen…</div>';
   const now = new Date();
   // 1) passender Favorit (in beide Richtungen nutzbar), nur Direktverbindungen
   const favHits = [];
   if (startKey) for (const f of FAVS) {
-    if (f.from === startKey && homeKeys.includes(f.to)) favHits.push({ from: f.from, to: f.to, railOnly: f.railOnly });
-    if (f.to === startKey && homeKeys.includes(f.from)) favHits.push({ from: f.to, to: f.from, railOnly: f.railOnly });
+    if (f.from === startKey && destKeys.includes(f.to)) favHits.push({ from: f.from, to: f.to, railOnly: f.railOnly });
+    if (f.to === startKey && destKeys.includes(f.from)) favHits.push({ from: f.to, to: f.from, railOnly: f.railOnly });
   }
+  let html = '';
   try {
     const [favRes, anyRes] = await Promise.all([
       Promise.all(favHits.map(async h => ({ h, r: await trips(h.from, h.to, now, { railOnly: !!h.railOnly, num: 3 }) }))),
-      Promise.all(homeKeys.map(k => tripsAny(stop.lid, k, now).catch(() => []))),
+      Promise.all(destKeys.map(k => tripsAny(stop.lid, k, now).catch(() => []))),
     ]);
     const favRows = favRes.flatMap(x => x.r.list.filter(t => !t.cancelled).map(t => ({ ...t, to: x.h.to })))
       .filter(t => t.dep >= new Date(now.getTime() - 60000)).sort((a, b) => a.arr - b.arr);
@@ -764,23 +815,27 @@ async function renderHome() {
       .sort((a, b) => a.arr - b.arr || a.chg - b.chg);
     // doppelte Fahrten (gleiche Linien & Zeiten) entfernen
     const seen = new Set(); const uniq = opts.filter(o => { const k = o.rides.map(r => r.line + +r.depS).join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
-
+    let bestArr = null;
     if (favRows.length) {
-      const best = favRows[0];
-      html += `<h2 style="margin-top:6px">Aus deinen Favoriten</h2><div class="sub">${esc(S[best.from || startKey] ? stopName(startKey) : stop.name)} → ${esc(S[best.to].name)} · Nur Direktverbindungen</div>`;
+      const best = favRows[0]; bestArr = best.arr;
+      html += `<h2 style="margin-top:6px">Aus deinen Favoriten</h2><div class="sub">${esc(stopName(startKey))} → ${esc(S[best.to].name)} · Nur Direktverbindungen</div>`;
       html += '<table class="deps">' + favRows.slice(0, 4).map(t => `<tr><td class="tm">${dayTag(t.depS)}${hm(t.depS)}</td><td class="dl">${delayHtml(t)}</td>
         <td><span class="${lineCls(t)}">${esc(t.line)}</span></td><td class="dir">→ ${esc(S[t.to].name)}</td><td class="du">an ${hm(t.arr)}</td><td class="in">${inMin(t.dep)}</td></tr>`).join('') + '</table>';
       const faster = uniq.find(o => o.arr < best.arr - 5 * 60000);
-      if (faster) html += `<div class="msg" style="border-color:var(--accent)">Mit Umstieg schneller: an ${hm(faster.arr)} statt ${hm(best.arr)} – siehe unten.</div>`;
-      if (faster) html += '<h2 style="margin-top:12px">Schnellste Verbindung</h2>' + uniq.filter(o => o.arr < best.arr).slice(0, 2).map((o, i) => optHtml(o, i === 0)).join('');
+      if (faster) {
+        bestArr = faster.arr;
+        html += `<div class="msg" style="border-color:var(--accent)">Mit Umstieg schneller: an ${hm(faster.arr)} statt ${hm(best.arr)} – siehe unten.</div>`;
+        html += '<h2 style="margin-top:12px">Schnellste Verbindung</h2>' + uniq.filter(o => o.arr < best.arr).slice(0, 2).map((o, i) => optHtml(o, i === 0)).join('');
+      }
     } else if (uniq.length) {
+      bestArr = uniq[0].arr;
       html += `<div class="sub" style="margin-bottom:4px">Kein passender Favorit – schnellste Verbindungen (Umstieg mind. ${MIN_CHG} min, kein Fußweg zur Haltestelle):</div>`;
       html += uniq.slice(0, 3).map((o, i) => optHtml(o, i === 0)).join('');
     } else {
-      html += '<div class="err">Gerade keine passende Verbindung nach Hause gefunden.</div>';
+      html += `<div class="err">Gerade keine passende Verbindung gefunden.</div>`;
     }
-    box.innerHTML = html;
-  } catch (e) { box.innerHTML = html + `<div class="err">${esc(e.message)}</div>`; }
+    box.innerHTML = walkHtml(bestArr) + head + html;
+  } catch (e) { box.innerHTML = walkHtml(null) + head + `<div class="err">${esc(e.message)}</div>`; }
 }
 
 function optHtml(o, best) {
@@ -788,7 +843,8 @@ function optHtml(o, best) {
   const rideLi = s => `<li><b>${hm(s.depS)}</b>${s.hasRT && s.delay ? ` <span class="${s.delay > 0 ? 'warn' : 'ok'}">${s.delay > 0 ? '+' : ''}${s.delay}</span>` : ''} <span class="${lineCls(s)}">${esc(s.line)}</span>${esc(s.from)}${s.plat ? ' (Steig ' + esc(s.plat) + ')' : ''} → ${esc(s.to)} <span class="tag">an ${hm(s.arr)}</span>${s.msgs.map(m => `<div class="msg">${esc(m)}</div>`).join('')}</li>`;
   const walkLi = (s, i) => {
     const prev = o.secs.slice(0, i).reverse().find(x => !x.walk), next = o.secs.slice(i + 1).find(x => !x.walk);
-    const gap = prev && next ? ` · ${minutes(next.dep - prev.arr)} min` : '';
+    if (!prev || !next) return ''; // Abschnitt vor der ersten / nach der letzten Fahrt nicht als Umstieg zeigen
+    const gap = ` · ${minutes(next.dep - prev.arr)} min`;
     return s.from === s.to ? `<li class="walk">Umstieg in ${esc(s.from)}${gap}</li>` : `<li class="walk">Fußweg zum Umstieg: ${esc(s.from)} → ${esc(s.to)}${gap}</li>`;
   };
   const lines = o.secs.map((s, i) => s.walk ? walkLi(s, i) : rideLi(s)).join('');
@@ -797,8 +853,8 @@ function optHtml(o, best) {
     <ul class="seclist">${lines}</ul></div>`;
 }
 
-$('#homeBtn').onclick = goHome;
-$('#homeClose').onclick = () => $('#homeCard').classList.remove('show');
+$('#goSeg').onclick = e => { const b = e.target.closest('[data-go]'); if (b) goTo(b.dataset.go); };
+$('#homeClose').onclick = () => { $('#homeCard').classList.remove('show'); document.querySelectorAll('#goSeg button').forEach(b => b.classList.remove('on')); };
 $('#home').addEventListener('click', e => { const b = e.target.closest('[data-near]'); if (b) { homeState.sel = +b.dataset.near; renderHome(); } });
 
 /* =========================================================
