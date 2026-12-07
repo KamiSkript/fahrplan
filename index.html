@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v7</title>
+<title>Mein Fahrplan · v8</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -119,6 +119,19 @@
   .opt.pinned{background:var(--warnbg)}
   .fav.pinnedfav{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn) inset}
   .icon.on{color:var(--warn)}
+  .zielbox{position:relative;display:inline-flex;align-items:center;gap:0;border:1px solid var(--accent);border-radius:8px;background:var(--card)}
+  .zielbox.on{box-shadow:0 0 0 2px var(--accent)}
+  .citychk{display:flex;align-items:center;gap:5px;padding:5px 8px;border-right:1px solid var(--line);font-size:13px;font-weight:600;color:var(--accent);cursor:pointer;white-space:nowrap}
+  .citychk input{margin:0;accent-color:var(--accent)}
+  .zielbox input[type=text]{border:0;background:transparent;padding:6px 8px;width:170px;font:inherit;color:var(--ink)}
+  .zielbox input[type=text]:focus{outline:none}
+  #cityInp{width:110px!important;border-right:1px solid var(--line)!important}
+  .sug{position:absolute;top:calc(100% + 4px);left:0;right:0;min-width:280px;max-height:360px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:20}
+  .sug div{padding:7px 10px;cursor:pointer;display:flex;gap:8px;align-items:baseline}
+  .sug div.act,.sug div:hover{background:var(--bg)}
+  .sug .cnt{margin-left:auto;font-size:11px;color:var(--muted)}
+  .sug .city{font-size:12px;color:var(--muted)}
+  .sug .none{color:var(--muted);cursor:default}
   dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:560px;width:calc(100% - 32px)}
   dialog label{display:block;margin:10px 0 4px;font-weight:600;font-size:13px}
   dialog input{width:100%}
@@ -128,7 +141,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v7</small></h1>
+  <h1>Mein Fahrplan <small>v8</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -141,6 +154,14 @@
   </div>
   <div class="seg goseg" id="goSeg" title="Vom aktuellen Standort aus">
     <button data-go="home">⌂ Nach Hause</button><button data-go="school">Zur Schule</button><button data-go="work">Zur Arbeit</button>
+  </div>
+  <div class="zielbox" id="zielBox">
+    <label class="citychk" title="Nur Haltestellen in dieser Stadt vorschlagen – Haken raus für eine andere Stadt">
+      <input type="checkbox" id="cityChk" checked><span id="cityName">Kiel</span>
+    </label>
+    <input type="text" id="cityInp" placeholder="Stadt" autocomplete="off" hidden>
+    <input type="text" id="zielInp" placeholder="Ziel …" autocomplete="off" aria-autocomplete="list" aria-controls="zielList">
+    <div class="sug" id="zielList" role="listbox" hidden></div>
   </div>
   <span class="spacer"></span>
   <span class="status" id="status">–</span>
@@ -211,7 +232,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v7';
+const VERSION = 'v8';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -272,6 +293,7 @@ const DESTS = {
   home:   { title: 'Nach Hause',        here: 'Du bist schon an deiner Haltestelle zu Hause.', stops: () => settings().home },
   school: { title: 'Zur Berufsschule',  here: 'Du bist schon an der Schule.',                  stops: () => ['langseeBus', 'langseeBahn'] },
   work:   { title: 'Zur Arbeit',        here: 'Du bist schon an der Arbeit.',                  stops: () => ['projens'] },
+  ziel:   { get title() { return 'Ziel: ' + (S[zielKey] ? S[zielKey].name : '–'); }, here: 'Du bist schon an deinem Ziel.', stops: () => zielKey ? [zielKey] : [] },
 };
 
 /* =========================================================
@@ -925,6 +947,7 @@ async function goTo(dest, force = false) {
   homeState.dest = dest;
   document.querySelectorAll('#goSeg button').forEach(b => b.classList.toggle('on', b.dataset.go === dest));
   $('#goTitle').textContent = DESTS[dest].title;
+  $('#zielBox').classList.toggle('on', dest === 'ziel');
   const card = $('#homeCard'), box = $('#home');
   card.classList.add('show'); card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   box.innerHTML = '<div class="sub">Bestimme deinen Standort…</div>';
@@ -948,7 +971,9 @@ function walkHtml(bestArr) {
   } else {
     const arrive = new Date(base.getTime() + w.min * 60000);
     when = `an ${hm(arrive)}`;
-    if (bestArr && arrive < bestArr) win = `<span class="walkwin">Zu Fuß bist du ${minutes(bestArr - arrive)} min früher da</span>`;
+    if (bestArr && arrive < bestArr) win = minutes(bestArr - arrive) > 180
+      ? `<span class="walkwin">Der nächste passende Bus kommt erst ${sameDay(bestArr, base) ? 'um' : WD[bestArr.getDay()] + '.'} ${hm(bestArr)} an – zu Fuß bist du viel früher da</span>`
+      : `<span class="walkwin">Zu Fuß bist du ${minutes(bestArr - arrive)} min früher da</span>`;
   }
   return `<div class="walkbox"><span>Entfernung zu ${esc(S[w.k].name)}:</span><span class="big">${fmtDist(w.air)}</span><span class="sub">Luftlinie</span>
     <span>Zu Fuß:</span><span class="big">${fmtDur(w.min)}</span><span class="sub">${fmtDist(w.dist)} ${w.exact ? 'Fußweg' : 'geschätzt'} · ${when}</span>${win}</div>`;
@@ -1034,7 +1059,7 @@ function optHtml(o, best, compact = false, idx = -1, bestLbl = 'am schnellsten')
   };
   const lines = o.secs.map((s, i) => s.walk ? walkLi(s, i) : rideLi(s)).join('');
   const pinned = idx >= 0 && isPinnedTrip(pinFromOpt(o));
-  return `<div class="opt${idx >= 0 ? ' pick' : ''}${pinned ? ' pinned' : ''}"${idx >= 0 ? ` data-pinopt="${idx}" title="Antippen zum Anpinnen"` : ''}><div class="head">${best ? `<span class="best">${bestLbl}</span>` : ''}<span class="big">${hm(o.dep)} → ${hm(o.arr)}</span>
+  return `<div class="opt${idx >= 0 ? ' pick' : ''}${pinned ? ' pinned' : ''}"${idx >= 0 ? ` data-pinopt="${idx}" title="Antippen zum Anpinnen"` : ''}><div class="head">${best ? `<span class="best">${bestLbl}</span>` : ''}<span class="big">${dayTag(o.dep)}${hm(o.dep)} → ${hm(o.arr)}</span>
     <span class="sub">${dur} min · ${o.chg ? o.chg + '× umsteigen' + (isFinite(o.minGap) ? `, kürzester Umstieg ${o.minGap} min` : '') : 'direkt'}${sameDay(o.dep, new Date()) ? ' · ' + inMin(o.dep) : ''}${compact && o.rides[0] ? ' · ab ' + esc(o.rides[0].from) : ''}</span></div>
     <ul class="seclist">${lines}</ul></div>`;
 }
@@ -1046,6 +1071,128 @@ $('#home').addEventListener('click', e => {
   if (e.target.id === 'notHome') { e.preventDefault(); goTo(homeState.dest, true); }
   if (e.target.id === 'isHome') { e.preventDefault(); publicIp().then(ip => { learnHomeIp(ip); goTo(homeState.dest); }); }
 });
+
+/* =========================================================
+   Ziel – freie Zielhaltestelle mit Vorschlägen
+   ========================================================= */
+let zielKey = null;
+// gewählte Ziele mit Häufigkeit: { id: { n, name, x, y, last } }
+const zielCounts = () => store.get('zielCounts', {});
+function registerStop(id, name, x, y) {
+  const known = Object.keys(S).find(k => S[k].id === String(id) || norm(stopName(k)) === norm(name));
+  if (known) return known;
+  const k = 'z' + id; S[k] = { id: String(id), name, x, y }; return k;
+}
+// gespeicherte Ziele beim Start bekannt machen (für Pins und Gewichtung)
+Object.entries(zielCounts()).forEach(([id, z]) => registerStop(id, z.name, z.x, z.y));
+
+let cityState = { name: store.get('lastCity', 'Kiel'), at: 0 };
+async function detectCity() {
+  if (Date.now() - cityState.at < 10 * 60000) return cityState.name;
+  try {
+    const loc = await locate(false);
+    const c = loc.coords;
+    const res = await hafas('LocGeoPos', { ring: { cCrd: { x: Math.round(c.longitude * 1e6), y: Math.round(c.latitude * 1e6) }, maxDist: 2000 }, getStops: true, getPOIs: true, maxLoc: 15 });
+    const locs = res.locL || [];
+    // Orte/POIs heißen „Stadt, Name“ – daraus die Stadt nehmen
+    const poi = locs.find(l => l.type !== 'S' && /, /.test(l.name));
+    let city = poi ? poi.name.split(', ')[0] : null;
+    if (!city) { const st = locs.find(l => l.type === 'S'); if (st) city = st.name.split(/[ -]/)[0]; }
+    if (city) { cityState = { name: city, at: Date.now() }; store.set('lastCity', city); }
+  } catch {}
+  return cityState.name;
+}
+function showCity() { $('#cityName').textContent = cityState.name; }
+
+function activeCity() {
+  if ($('#cityChk').checked) return cityState.name;
+  return $('#cityInp').value.trim();
+}
+function stripCity(name, city) {
+  if (!city) return name;
+  const n = name.toLowerCase(), c = city.toLowerCase();
+  if (n.startsWith(c + ' ') || n.startsWith(c + '-')) return name.slice(city.length + 1);
+  if (n.startsWith(c + ', ')) return name.slice(city.length + 2);
+  return null; // gehört nicht zu dieser Stadt
+}
+function matches(rest, q) {
+  const r = rest.toLowerCase(), qq = q.toLowerCase();
+  if (r.startsWith(qq)) return 2;                                 // beginnt mit Eingabe
+  if (r.split(/[\s\-\/(]+/).some(w => w.startsWith(qq))) return 1; // ein Wort beginnt damit
+  return 0;
+}
+
+let sugSeq = 0, sugItems = [], sugIdx = -1;
+async function updateSuggestions() {
+  const q = $('#zielInp').value.trim(), list = $('#zielList'), seq = ++sugSeq;
+  if (!q) { list.hidden = true; return; }
+  const city = activeCity();
+  const counts = zielCounts();
+  const found = new Map();
+  // 1) bereits gewählte Ziele (Gewichtung) – auch ohne Serverantwort sofort da
+  for (const [id, z] of Object.entries(counts)) {
+    const rest = city ? stripCity(z.name, city) : z.name;
+    if (rest !== null && matches(rest, q)) found.set(id, { id, name: z.name, rest, x: z.x, y: z.y, n: z.n, m: matches(rest, q) });
+  }
+  renderSug(found, city);
+  // 2) nah.sh-Suche
+  try {
+    const res = await hafas('LocMatch', { input: { field: 'S', loc: { name: (city ? city + ' ' : '') + q, type: 'S' }, maxLoc: 50 } });
+    if (seq !== sugSeq) return; // veraltete Antwort
+    for (const l of (res.match && res.match.locL) || []) {
+      if (l.type !== 'S' || !l.extId) continue;
+      const rest = city ? stripCity(l.name, city) : l.name;
+      if (rest === null) continue;
+      const m = matches(rest, q); if (!m) continue;
+      if (!found.has(l.extId)) found.set(l.extId, { id: l.extId, name: l.name, rest, x: l.crd && l.crd.x, y: l.crd && l.crd.y, n: (counts[l.extId] || {}).n || 0, m });
+    }
+    renderSug(found, city);
+  } catch (e) { if (seq === sugSeq && !found.size) list.innerHTML = `<div class="none">${esc(e.message)}</div>`; }
+}
+function renderSug(found, city) {
+  const list = $('#zielList');
+  // Gewichtung: häufig gewählt zuerst, dann „beginnt mit“, dann alphabetisch
+  sugItems = [...found.values()].sort((a, b) => (b.n - a.n) || (b.m - a.m) || a.rest.localeCompare(b.rest, 'de'));
+  sugIdx = sugItems.length ? 0 : -1;
+  list.hidden = false;
+  list.innerHTML = sugItems.length ? sugItems.slice(0, 30).map((it, i) =>
+    `<div role="option" data-sug="${i}" class="${i === sugIdx ? 'act' : ''}"><span>${esc(it.rest)}</span>${city ? `<span class="city">${esc(city)}</span>` : ''}${it.n ? `<span class="cnt">${it.n}× gewählt</span>` : ''}</div>`).join('')
+    : `<div class="none">Keine Haltestelle${city ? ' in ' + esc(city) : ''} gefunden …</div>`;
+}
+function chooseSug(i) {
+  const it = sugItems[i]; if (!it) return;
+  const counts = zielCounts();
+  const c = counts[it.id] || { n: 0, name: it.name, x: it.x, y: it.y };
+  c.n++; c.last = Date.now(); c.name = it.name; if (it.x) { c.x = it.x; c.y = it.y; }
+  counts[it.id] = c; store.set('zielCounts', counts);
+  zielKey = registerStop(it.id, it.name, it.x, it.y);
+  $('#zielInp').value = it.rest; $('#zielList').hidden = true;
+  goTo('ziel');
+}
+let sugTimer = null;
+$('#zielInp').addEventListener('input', () => { clearTimeout(sugTimer); sugTimer = setTimeout(updateSuggestions, 180); });
+$('#zielInp').addEventListener('focus', () => { $('#zielInp').select(); if ($('#cityChk').checked) detectCity().then(showCity); if ($('#zielInp').value.trim()) updateSuggestions(); });
+$('#zielInp').addEventListener('keydown', e => {
+  const list = $('#zielList'); if (list.hidden && e.key !== 'Enter') return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); if (!sugItems.length) return;
+    sugIdx = (sugIdx + (e.key === 'ArrowDown' ? 1 : -1) + Math.min(sugItems.length, 30)) % Math.min(sugItems.length, 30);
+    list.querySelectorAll('[data-sug]').forEach((d, i) => d.classList.toggle('act', i === sugIdx));
+    list.querySelector('.act')?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') { e.preventDefault(); if (sugIdx >= 0) chooseSug(sugIdx); }
+  else if (e.key === 'Escape') list.hidden = true;
+});
+$('#zielList').addEventListener('mousedown', e => { const d = e.target.closest('[data-sug]'); if (d) { e.preventDefault(); chooseSug(+d.dataset.sug); } });
+document.addEventListener('click', e => { if (!e.target.closest('#zielBox')) $('#zielList').hidden = true; });
+$('#cityChk').addEventListener('change', () => {
+  const on = $('#cityChk').checked;
+  $('#cityInp').hidden = on; $('#cityName').style.opacity = on ? '1' : '.45';
+  if (!on) { $('#cityInp').value = ''; $('#cityInp').focus(); } else { detectCity().then(showCity); $('#zielInp').focus(); }
+  if ($('#zielInp').value.trim()) updateSuggestions();
+});
+$('#cityInp').addEventListener('input', () => { clearTimeout(sugTimer); sugTimer = setTimeout(updateSuggestions, 250); });
+$('#cityInp').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#zielInp').focus(); } });
+showCity();
 
 /* =========================================================
    Ablauf
