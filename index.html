@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v6</title>
+<title>Mein Fahrplan · v7</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -128,7 +128,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v6</small></h1>
+  <h1>Mein Fahrplan <small>v7</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -211,7 +211,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -1051,9 +1051,8 @@ $('#home').addEventListener('click', e => {
    Ablauf
    ========================================================= */
 function defaultDay() {
-  // nach 9 Uhr ist der heutige Weg erledigt -> morgen anzeigen
-  const n = new Date();
-  return n.getHours() >= 9 ? addDays(n, 1) : n;
+  // Standard ist immer heute
+  return new Date();
 }
 function syncDayControls() {
   const today = new Date();
