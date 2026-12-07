@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v5</title>
+<title>Mein Fahrplan · v6</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -101,6 +101,24 @@
   .chk{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px}
   .chk label{display:flex;gap:5px;align-items:center;margin:0;font-weight:400}
   .chk input{width:auto}
+  .tmbox{display:inline-flex;gap:6px;align-items:center}
+  .tmbox input[type=time]{width:auto}
+  .tmbox input[disabled]{opacity:.45}
+  #pinCard{display:none;border-color:var(--warn)}
+  #pinCard.show{display:block}
+  .pin{display:flex;gap:12px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
+  .pin:first-of-type{border-top:0}
+  .pin .main{flex:1;min-width:0}
+  .pin .big{font-size:20px;font-weight:800;font-variant-numeric:tabular-nums}
+  table.deps tr.pick{cursor:pointer}
+  table.deps tr.pick:hover td{background:var(--bg)}
+  table.deps tr.pinned td{background:var(--warnbg)}
+  tr.best td.tm::after{content:" ✓";color:var(--ok)}
+  .opt.pick{cursor:pointer}
+  .opt.pick:hover{background:var(--bg)}
+  .opt.pinned{background:var(--warnbg)}
+  .fav.pinnedfav{border-color:var(--warn);box-shadow:0 0 0 1px var(--warn) inset}
+  .icon.on{color:var(--warn)}
   dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:560px;width:calc(100% - 32px)}
   dialog label{display:block;margin:10px 0 4px;font-weight:600;font-size:13px}
   dialog input{width:100%}
@@ -110,11 +128,17 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v5</small></h1>
+  <h1>Mein Fahrplan <small>v6</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
   <input type="date" id="dateInp" title="Datum wählen">
+  <div class="tmbox">
+    <div class="seg" id="tmSeg" title="Zeitpunkt für die Suche">
+      <button data-t="now">Jetzt</button><button data-t="dep">Ab</button><button data-t="arr">An</button>
+    </div>
+    <input type="time" id="tmInp" title="Abfahrt bzw. Ankunft">
+  </div>
   <div class="seg goseg" id="goSeg" title="Vom aktuellen Standort aus">
     <button data-go="home">⌂ Nach Hause</button><button data-go="school">Zur Schule</button><button data-go="work">Zur Arbeit</button>
   </div>
@@ -125,6 +149,11 @@
 </header>
 
 <main>
+  <section class="card" id="pinCard">
+    <h2>Angepinnt</h2>
+    <div id="pins"></div>
+  </section>
+
   <section class="card" id="homeCard">
     <div class="daybar"><h2 style="margin:0" id="goTitle">Nach Hause</h2><span class="spacer"></span><button class="icon" id="homeClose" title="Schließen">✕</button></div>
     <div id="home"></div>
@@ -182,7 +211,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v5';
+const VERSION = 'v6';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -442,11 +471,11 @@ async function hafas(meth, req) {
 }
 
 // Direkte Verbindungen suchen -> normalisierte Liste
-async function trips(fromKey, toKey, when, { railOnly = false, num = 5, ctxScr = null } = {}) {
+async function trips(fromKey, toKey, when, { railOnly = false, num = 5, ctxScr = null, arrive = false } = {}) {
   const req = {
     depLocL: [{ lid: `A=1@L=${S[fromKey].id}@`, type: 'S' }],
     arrLocL: [{ lid: `A=1@L=${S[toKey].id}@`, type: 'S' }],
-    outFrwd: true, maxChg: 0, numF: num, getPasslist: false, getPolyline: false,
+    outFrwd: !arrive, maxChg: 0, numF: num, getPasslist: false, getPolyline: false,
     gisFltrL: [{ mode: 'FB', profile: { type: 'F', linDistRouting: false, maxdist: 0 }, type: 'M', meta: 'foot_speed_normal' }],
   };
   if (ctxScr) req.ctxScr = ctxScr;
@@ -485,7 +514,7 @@ async function trips(fromKey, toKey, when, { railOnly = false, num = 5, ctxScr =
       dur: minutes(arrS - depS), msgs,
     };
   }).filter(Boolean);
-  return { list: out, next: res.outCtxScrF || null };
+  return { list: out, next: res.outCtxScrF || null, prev: res.outCtxScrB || null };
 }
 
 /* =========================================================
@@ -596,10 +625,23 @@ async function renderCommute(info) {
   }
 }
 
-function favTimeBase() {
+/* ---------- Zeitwahl: Jetzt / Ab / An ---------- */
+let timeMode = 'now', timeVal = '';
+function queryTime() {
   const now = new Date();
-  if (sameDay(selDay, now)) return now;
-  const d = new Date(selDay); d.setHours(6, 0, 0, 0); return d;
+  if (timeMode === 'now' || !timeVal) {
+    if (sameDay(selDay, now)) return now;
+    const d = new Date(selDay); d.setHours(6, 0, 0, 0); return d;
+  }
+  const [h, m] = timeVal.split(':'); const d = new Date(selDay); d.setHours(+h, +m, 0, 0); return d;
+}
+const arriveMode = () => timeMode === 'arr' && !!timeVal;
+const nowMode = () => timeMode === 'now' || !timeVal;
+const favTimeBase = queryTime;
+function timeLabel() {
+  if (arriveMode()) return `· Ankunft bis ${timeVal}${sameDay(selDay, new Date()) ? '' : ' am ' + selDay.toLocaleDateString('de-DE')}`;
+  if (!nowMode()) return `· Abfahrt ab ${timeVal}${sameDay(selDay, new Date()) ? '' : ' am ' + selDay.toLocaleDateString('de-DE')}`;
+  return sameDay(selDay, new Date()) ? '· ab jetzt' : `· ab ${selDay.toLocaleDateString('de-DE')} 06:00`;
 }
 
 function favKey(f) { return f.from + '>' + f.to; }
@@ -607,79 +649,160 @@ function favRelevant(f, mode) {
   const p = COMMUTES[mode]; if (!p) return false;
   return p.legs.some(l => (l.from === f.from && l.to === f.to));
 }
+const pinnedFavs = () => store.get('pinFavs', []);
+function favHead(f, k, from, to) {
+  const on = pinnedFavs().includes(k);
+  return `<div class="favhead"><div class="names"><div class="from">${esc(S[from].name)}</div><div class="to">→ ${esc(S[to].name)}</div>
+    <div class="tag">Nur Direktverbindungen · kein Fußweg${f.railOnly ? ' · nur Regionalbahn' : ''}</div></div>
+    <button class="icon${on ? ' on' : ''}" title="${on ? 'Favorit lösen' : 'Favorit oben anpinnen'}" data-pinfav="${k}">${on ? '★' : '☆'}</button>
+    <button class="icon" title="Richtung tauschen" data-swap="${k}">⇅</button></div>`;
+}
+function favBody(k) {
+  const st = favState[k];
+  const btn = arriveMode() ? (st.prev ? `<button class="btn more" data-more="${k}">Früher ▴</button>` : '')
+                           : (st.next ? `<button class="btn more" data-more="${k}">Später ▾</button>` : '');
+  return favTable(st.rows, k) + btn;
+}
 
 async function renderFavs(mode) {
   const grid = $('#favs');
-  const base = favTimeBase();
-  $('#favTime').textContent = sameDay(selDay, new Date()) ? '· ab jetzt' : `· ab ${selDay.toLocaleDateString('de-DE')} 06:00`;
-  // Relevante Favoriten nach vorn sortieren
-  const list = FAVS.map((f, i) => ({ ...f, i })).sort((a, b) => (favRelevant(b, mode) - favRelevant(a, mode)) || a.i - b.i);
+  const base = queryTime();
+  $('#favTime').textContent = timeLabel();
+  const pf = pinnedFavs();
+  // Angepinnte zuerst, dann die zum heutigen Weg passenden, dann Rest
+  const list = FAVS.map((f, i) => ({ ...f, i })).sort((a, b) =>
+    (pf.includes(favKey(b)) - pf.includes(favKey(a))) || (favRelevant(b, mode) - favRelevant(a, mode)) || a.i - b.i);
   grid.innerHTML = '';
   await Promise.all(list.map(async f => {
     const k = favKey(f);
     const st = favState[k] || (favState[k] = { reversed: false });
     const from = st.reversed ? f.to : f.from, to = st.reversed ? f.from : f.to;
     const el = document.createElement('div');
-    el.className = 'fav' + (favRelevant(f, mode) ? ' hl' : '');
+    el.className = 'fav' + (pf.includes(k) ? ' pinnedfav' : favRelevant(f, mode) ? ' hl' : '');
+    el.dataset.k = k;
     grid.appendChild(el);
-    const head = `<div class="favhead"><div class="names"><div class="from">${esc(S[from].name)}</div><div class="to">→ ${esc(S[to].name)}</div>
-      <div class="tag">Nur Direktverbindungen · kein Fußweg${f.railOnly ? ' · nur Regionalbahn' : ''}</div></div>
-      <button class="icon" title="Richtung tauschen" data-swap="${k}">⇅</button></div>`;
+    const head = favHead(f, k, from, to);
     el.innerHTML = head + '<div class="sub">Lade…</div>';
     try {
-      const r = await trips(from, to, base, { railOnly: !!f.railOnly, num: 4 });
-      st.rows = r.list; st.next = r.next;
-      el.innerHTML = head + favTable(st.rows) + (st.next ? `<button class="btn more" data-more="${k}">Später ▾</button>` : '');
+      const r = await trips(from, to, base, { railOnly: !!f.railOnly, num: 4, arrive: arriveMode() });
+      st.rows = r.list; st.next = r.next; st.prev = r.prev; st.from = from; st.to = to; st.railOnly = !!f.railOnly;
+      el.innerHTML = head + favBody(k);
     } catch (e) {
       el.innerHTML = head + `<div class="err">${esc(e.message)}</div>`;
     }
   }));
-  // Reihenfolge nach parallelem Laden wiederherstellen
 }
 
-function favTable(rows) {
-  if (!rows || !rows.length) return '<div class="sub">Ab dieser Zeit keine Direktverbindung gefunden (an dem Tag evtl. kein Betrieb).</div>';
+function favTable(rows, k) {
+  if (!rows || !rows.length) return `<div class="sub">${arriveMode() ? 'Keine Direktverbindung, die bis dahin ankommt.' : 'Ab dieser Zeit keine Direktverbindung gefunden (an dem Tag evtl. kein Betrieb).'}</div>`;
   const otherDay = rows.length && !rows.some(r => sameDay(r.depS, selDay));
-  const showIn = sameDay(selDay, new Date());
+  const showIn = sameDay(selDay, new Date()) && nowMode();
   const msgs = [...new Set(rows.flatMap(r => r.msgs))];
-  return '<table class="deps">' + rows.map(t => `<tr class="${t.cancelled ? 'cncl' : ''}">
+  // bei Ankunftssuche: die späteste Fahrt, die rechtzeitig ankommt, markieren
+  let bestIdx = -1;
+  if (arriveMode()) { const lim = queryTime(); rows.forEach((r, i) => { if (!r.cancelled && r.arr <= lim) bestIdx = i; }); }
+  return '<table class="deps">' + rows.map((t, i) => `<tr class="pick ${t.cancelled ? 'cncl' : ''} ${isPinnedTrip(pinFromRow(k, t)) ? 'pinned' : ''} ${i === bestIdx ? 'best' : ''}" data-pinrow="${k}|${i}" title="Antippen zum Anpinnen">
     <td class="tm">${dayTag(t.depS)}${hm(t.depS)}</td><td class="dl">${delayHtml(t)}</td>
     <td><span class="${lineCls(t)}">${esc(t.line)}</span></td>
     <td class="dir" title="${esc(t.dir)}">${esc(t.dir)}</td>
     <td class="du">${t.dur} min</td>
     <td class="in">${showIn ? inMin(t.dep) : 'an ' + hm(t.arr)}</td></tr>`).join('') + '</table>'
     + msgs.map(m => `<div class="msg">${esc(m)}</div>`).join('')
-    + (otherDay ? '<div class="tag">An diesem Tag fährt hier ab der Zeit nichts mehr – angezeigt sind die nächsten Fahrten.</div>' : '');
+    + (otherDay ? '<div class="tag">An diesem Tag fährt hier ab der Zeit nichts mehr – angezeigt sind die nächsten Fahrten.</div>' : '')
+    + (bestIdx >= 0 ? '<div class="tag">✓ = späteste Fahrt, mit der du rechtzeitig ankommst</div>' : '');
+}
+
+/* ---------- Angepinnte Fahrten ---------- */
+const pinsGet = () => store.get('pins', []);
+const pinsSet = v => { store.set('pins', v); };
+function pinFromRow(k, t) {
+  const st = favState[k]; if (!st || !t) return null;
+  return { kind: 'fav', from: st.from, to: st.to, railOnly: st.railOnly, line: String(t.line), dep: t.depS.toISOString(), arr: t.arrS.toISOString() };
+}
+function pinFromOpt(o) {
+  return { kind: 'any', depLid: o.depLid, depName: o.rides[0].from, to: o.to, sig: o.rides.map(r => r.line + '@' + hm(r.depS)).join('|'),
+    line: String(o.rides[0].line), dep: o.rides[0].depS.toISOString(), arr: o.rides[o.rides.length - 1].arrS.toISOString() };
+}
+const pinId = p => p ? [p.kind, p.from || p.depName, p.to, p.line, p.dep].join('#') : '';
+const isPinnedTrip = p => !!p && pinsGet().some(x => pinId(x) === pinId(p));
+function togglePin(p) {
+  if (!p) return;
+  const all = pinsGet(), id = pinId(p);
+  pinsSet(all.some(x => pinId(x) === id) ? all.filter(x => pinId(x) !== id) : [...all, p]);
+}
+
+async function renderPins() {
+  // abgelaufene Pins (30 min nach Ankunft) entfernen
+  const keep = pinsGet().filter(p => new Date(p.arr).getTime() + 30 * 60000 > Date.now());
+  pinsSet(keep);
+  const card = $('#pinCard'), box = $('#pins');
+  card.classList.toggle('show', keep.length > 0);
+  if (!keep.length) { box.innerHTML = ''; return; }
+  if (!box.innerHTML) box.innerHTML = '<div class="sub">Lade…</div>';
+  const parts = await Promise.all(keep.sort((a, b) => new Date(a.dep) - new Date(b.dep)).map(async p => {
+    const dep = new Date(p.dep), q = new Date(dep.getTime() - 15 * 60000);
+    let live = null;
+    try {
+      if (p.kind === 'fav') {
+        const r = await trips(p.from, p.to, q, { railOnly: p.railOnly, num: 6 });
+        live = r.list.find(t => String(t.line) === p.line && +t.depS === +dep);
+      } else {
+        const list = await tripsAny(p.depLid, p.to, q);
+        live = list.find(o => o.rides.map(r => r.line + '@' + hm(r.depS)).join('|') === p.sig);
+      }
+    } catch {}
+    const fromName = p.kind === 'fav' ? S[p.from].name : p.depName;
+    const unpin = `<button class="icon" title="Lösen" data-unpin="${esc(pinId(p))}">✕</button>`;
+    if (!live) return `<div class="pin"><div class="main"><span class="big">${hm(dep)}</span> <span class="line">${esc(p.line)}</span> ${esc(fromName)} → ${esc(S[p.to].name)}
+      <div class="sub">Keine aktuellen Daten zu dieser Fahrt gefunden.</div></div>${unpin}</div>`;
+    if (p.kind === 'fav') {
+      return `<div class="pin"><div class="main"><span class="big">${hm(live.depS)}</span> ${delayHtml(live)}
+        <span class="${lineCls(live)}">${esc(live.line)}</span><b>${esc(fromName)}</b> → ${esc(S[p.to].name)}
+        <div class="sub">Richtung ${esc(live.dir)}${live.plat ? ' · Steig ' + esc(live.plat) : ''} · an ${hm(live.arr)}${live.arrDelay > 0 ? ` <span class="warn">(+${live.arrDelay})</span>` : ''}${sameDay(live.dep, new Date()) ? ' · ' + inMin(live.dep) : ' · ' + live.dep.toLocaleDateString('de-DE')}</div>
+        ${live.msgs.map(m => `<div class="msg">${esc(m)}</div>`).join('')}</div>${unpin}</div>`;
+    }
+    return `<div class="pin"><div class="main">${optHtml(live, false, true)}</div>${unpin}</div>`;
+  }));
+  box.innerHTML = parts.join('');
 }
 
 document.addEventListener('click', async e => {
+  const un = e.target.closest('[data-unpin]');
+  if (un) { pinsSet(pinsGet().filter(x => pinId(x) !== un.dataset.unpin)); renderPins(); document.querySelectorAll('tr.pinned,.opt.pinned').forEach(x => x.classList.remove('pinned')); return; }
+  const pf = e.target.closest('[data-pinfav]');
+  if (pf) { const k = pf.dataset.pinfav, l = pinnedFavs(); store.set('pinFavs', l.includes(k) ? l.filter(x => x !== k) : [...l, k]); renderFavs(dayInfo(selDay).mode); return; }
+  const ph = e.target.closest('[data-pinhome]');
+  if (ph) { const t = homeState.favRows[+ph.dataset.pinhome]; const p = { kind: 'fav', from: t.from, to: t.to, railOnly: t.railOnly, line: String(t.line), dep: t.depS.toISOString(), arr: t.arrS.toISOString() }; togglePin(p); ph.classList.toggle('pinned', isPinnedTrip(p)); renderPins(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  const pr = e.target.closest('[data-pinrow]');
+  if (pr) { const [k, i] = pr.dataset.pinrow.split('|'); const p = pinFromRow(k, favState[k].rows[+i]); togglePin(p); pr.classList.toggle('pinned', isPinnedTrip(p)); renderPins(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  const po = e.target.closest('[data-pinopt]');
+  if (po) { const o = homeState.opts[+po.dataset.pinopt]; const p = pinFromOpt(o); togglePin(p); po.classList.toggle('pinned', isPinnedTrip(p)); renderPins(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
   const sw = e.target.closest('[data-swap]');
   if (sw) { const st = favState[sw.dataset.swap]; st.reversed = !st.reversed; await renderSingleFav(sw.dataset.swap, sw.closest('.fav')); return; }
   const mo = e.target.closest('[data-more]');
   if (mo) {
     const k = mo.dataset.more, st = favState[k], f = FAVS.find(x => favKey(x) === k);
-    const from = st.reversed ? f.to : f.from, to = st.reversed ? f.from : f.to;
     mo.disabled = true; mo.textContent = 'Lade…';
     try {
-      const r = await trips(from, to, null, { railOnly: !!f.railOnly, num: 4, ctxScr: st.next });
-      st.rows = st.rows.concat(r.list.filter(n => !st.rows.some(o => +o.depS === +n.depS && o.line === n.line)));
-      st.next = r.next;
+      const back = arriveMode();
+      const r = await trips(st.from, st.to, null, { railOnly: !!f.railOnly, num: 4, ctxScr: back ? st.prev : st.next });
+      const fresh = r.list.filter(n => !st.rows.some(o => +o.depS === +n.depS && o.line === n.line));
+      st.rows = back ? fresh.concat(st.rows) : st.rows.concat(fresh);
+      if (back) st.prev = r.prev; else st.next = r.next;
       const card = mo.closest('.fav'); const head = card.querySelector('.favhead').outerHTML;
-      card.innerHTML = head + favTable(st.rows) + (st.next ? `<button class="btn more" data-more="${k}">Später ▾</button>` : '');
+      card.innerHTML = head + favBody(k);
     } catch (err) { mo.textContent = 'Fehler'; }
   }
 });
 async function renderSingleFav(k, card) {
   const st = favState[k], f = FAVS.find(x => favKey(x) === k);
   const from = st.reversed ? f.to : f.from, to = st.reversed ? f.from : f.to;
-  const head = `<div class="favhead"><div class="names"><div class="from">${esc(S[from].name)}</div><div class="to">→ ${esc(S[to].name)}</div>
-    <div class="tag">Nur Direktverbindungen · kein Fußweg${f.railOnly ? ' · nur Regionalbahn' : ''}</div></div>
-    <button class="icon" title="Richtung tauschen" data-swap="${k}">⇅</button></div>`;
+  const head = favHead(f, k, from, to);
   card.innerHTML = head + '<div class="sub">Lade…</div>';
   try {
-    const r = await trips(from, to, favTimeBase(), { railOnly: !!f.railOnly, num: 4 });
-    st.rows = r.list; st.next = r.next;
-    card.innerHTML = head + favTable(st.rows) + (st.next ? `<button class="btn more" data-more="${k}">Später ▾</button>` : '');
+    const r = await trips(from, to, queryTime(), { railOnly: !!f.railOnly, num: 4, arrive: arriveMode() });
+    st.rows = r.list; st.next = r.next; st.prev = r.prev; st.from = from; st.to = to; st.railOnly = !!f.railOnly;
+    card.innerHTML = head + favBody(k);
   } catch (e) { card.innerHTML = head + `<div class="err">${esc(e.message)}</div>`; }
 }
 
@@ -704,11 +827,11 @@ async function nearbyStops(c) {
   return (res.locL || []).filter(l => l.type === 'S').map(l => ({ name: l.name, lid: l.lid, dist: l.dist }));
 }
 // Verbindungen mit Umstieg (mind. MIN_CHG min), ohne Fußweg zur Haltestelle
-async function tripsAny(depLid, toKey, when) {
+async function tripsAny(depLid, toKey, when, arrive = false) {
   const req = {
     depLocL: [{ lid: depLid, type: 'S' }], arrLocL: [{ lid: `A=1@L=${S[toKey].id}@`, type: 'S' }],
     outDate: ymd(when), outTime: `${pad(when.getHours())}${pad(when.getMinutes())}00`,
-    outFrwd: true, maxChg: 4, minChgTime: MIN_CHG, numF: 5, getPasslist: false, getPolyline: false,
+    outFrwd: !arrive, maxChg: 4, minChgTime: MIN_CHG, numF: 5, getPasslist: false, getPolyline: false,
     gisFltrL: [{ mode: 'FB', profile: { type: 'F', linDistRouting: false, maxdist: 0 }, type: 'M', meta: 'foot_speed_normal' }],
   };
   const res = await hafas('TripSearch', req);
@@ -732,12 +855,12 @@ async function tripsAny(depLid, toKey, when) {
     // tatsächliche Umstiegszeiten (mit Echtzeit) prüfen
     let minGap = Infinity;
     for (let i = 1; i < rides.length; i++) minGap = Math.min(minGap, minutes(rides[i].dep - rides[i - 1].arr));
-    return { secs, rides, to: toKey, dep: rides[0].dep, arr: rides[rides.length - 1].arr, chg: rides.length - 1,
+    return { secs, rides, to: toKey, depLid, dep: rides[0].dep, arr: rides[rides.length - 1].arr, chg: rides.length - 1,
       minGap, cancelled: rides.some(r => r.cancelled) };
   }).filter(Boolean);
 }
 
-let homeState = { stops: [], sel: 0, coords: null, dest: 'home', walk: null };
+let homeState = { stops: [], sel: 0, coords: null, dest: 'home', walk: null, opts: [], favRows: [] };
 
 // Luftlinie in Metern
 function distM(lat1, lon1, lat2, lon2) {
@@ -818,10 +941,17 @@ async function goTo(dest, force = false) {
 
 function walkHtml(bestArr) {
   const w = homeState.walk; if (!w) return '';
-  const arrive = new Date(Date.now() + w.min * 60000);
-  const win = bestArr && arrive < bestArr ? `<span class="walkwin">Zu Fuß bist du ${minutes(bestArr - arrive)} min früher da</span>` : '';
+  const base = nowMode() ? new Date() : queryTime();
+  let when, win = '';
+  if (arriveMode()) {
+    when = `spätestens los um ${hm(new Date(base.getTime() - w.min * 60000))}`;
+  } else {
+    const arrive = new Date(base.getTime() + w.min * 60000);
+    when = `an ${hm(arrive)}`;
+    if (bestArr && arrive < bestArr) win = `<span class="walkwin">Zu Fuß bist du ${minutes(bestArr - arrive)} min früher da</span>`;
+  }
   return `<div class="walkbox"><span>Entfernung zu ${esc(S[w.k].name)}:</span><span class="big">${fmtDist(w.air)}</span><span class="sub">Luftlinie</span>
-    <span>Zu Fuß:</span><span class="big">${fmtDur(w.min)}</span><span class="sub">${fmtDist(w.dist)} ${w.exact ? 'Fußweg' : 'geschätzt'} · an ${hm(arrive)}</span>${win}</div>`;
+    <span>Zu Fuß:</span><span class="big">${fmtDur(w.min)}</span><span class="sub">${fmtDist(w.dist)} ${w.exact ? 'Fußweg' : 'geschätzt'} · ${when}</span>${win}</div>`;
 }
 
 async function renderHome() {
@@ -850,40 +980,50 @@ async function renderHome() {
   }
   let html = '';
   try {
+    const base = queryTime(), arr = arriveMode(), live = nowMode();
     const [favRes, anyRes] = await Promise.all([
-      Promise.all(favHits.map(async h => ({ h, r: await trips(h.from, h.to, now, { railOnly: !!h.railOnly, num: 3 }) }))),
-      Promise.all(destKeys.map(k => tripsAny(stop.lid, k, now).catch(() => []))),
+      Promise.all(favHits.map(async h => ({ h, r: await trips(h.from, h.to, base, { railOnly: !!h.railOnly, num: 4, arrive: arr }) }))),
+      Promise.all(destKeys.map(k => tripsAny(stop.lid, k, base, arr).catch(() => []))),
     ]);
-    const favRows = favRes.flatMap(x => x.r.list.filter(t => !t.cancelled).map(t => ({ ...t, to: x.h.to })))
-      .filter(t => t.dep >= new Date(now.getTime() - 60000)).sort((a, b) => a.arr - b.arr);
-    const opts = anyRes.flat().filter(o => !o.cancelled && o.minGap >= MIN_CHG && o.dep >= new Date(now.getTime() - 60000))
-      .sort((a, b) => a.arr - b.arr || a.chg - b.chg);
+    const okTime = t => arr ? t.arr <= base : (!live || t.dep >= new Date(now.getTime() - 60000));
+    let favRows = favRes.flatMap(x => x.r.list.filter(t => !t.cancelled).map(t => ({ ...t, from: x.h.from, to: x.h.to, railOnly: !!x.h.railOnly }))).filter(okTime);
+    let opts = anyRes.flat().filter(o => !o.cancelled && o.minGap >= MIN_CHG && okTime(o));
+    // Abfahrt: früheste Ankunft zuerst · Ankunft: späteste Abfahrt zuerst
+    const order = arr ? ((a, b) => b.dep - a.dep || a.chg - b.chg) : ((a, b) => a.arr - b.arr || a.chg - b.chg);
+    favRows.sort(order); opts.sort(order);
     // doppelte Fahrten (gleiche Linien & Zeiten) entfernen
     const seen = new Set(); const uniq = opts.filter(o => { const k = o.rides.map(r => r.line + +r.depS).join('|'); if (seen.has(k)) return false; seen.add(k); return true; });
+    homeState.opts = uniq; homeState.favRows = favRows;
+    const bestLbl = arr ? 'passt am besten' : 'am schnellsten';
+    const better = (o, f) => arr ? o.dep > f.dep.getTime() + 5 * 60000 : o.arr < f.arr - 5 * 60000;
     let bestArr = null;
     if (favRows.length) {
       const best = favRows[0]; bestArr = best.arr;
-      html += `<h2 style="margin-top:6px">Aus deinen Favoriten</h2><div class="sub">${esc(stopName(startKey))} → ${esc(S[best.to].name)} · Nur Direktverbindungen</div>`;
-      html += '<table class="deps">' + favRows.slice(0, 4).map(t => `<tr><td class="tm">${dayTag(t.depS)}${hm(t.depS)}</td><td class="dl">${delayHtml(t)}</td>
-        <td><span class="${lineCls(t)}">${esc(t.line)}</span></td><td class="dir">→ ${esc(S[t.to].name)}</td><td class="du">an ${hm(t.arr)}</td><td class="in">${inMin(t.dep)}</td></tr>`).join('') + '</table>';
-      const faster = uniq.find(o => o.arr < best.arr - 5 * 60000);
+      html += `<h2 style="margin-top:6px">Aus deinen Favoriten</h2><div class="sub">${esc(stopName(startKey))} → ${esc(S[best.to].name)} · Nur Direktverbindungen · antippen zum Anpinnen</div>`;
+      html += '<table class="deps">' + favRows.slice(0, 4).map((t, i) => {
+        const p = { kind: 'fav', from: t.from, to: t.to, railOnly: t.railOnly, line: String(t.line), dep: t.depS.toISOString(), arr: t.arrS.toISOString() };
+        return `<tr class="pick ${isPinnedTrip(p) ? 'pinned' : ''}" data-pinhome="${i}"><td class="tm">${dayTag(t.depS)}${hm(t.depS)}</td><td class="dl">${delayHtml(t)}</td>
+        <td><span class="${lineCls(t)}">${esc(t.line)}</span></td><td class="dir">→ ${esc(S[t.to].name)}</td><td class="du">an ${hm(t.arr)}</td><td class="in">${live ? inMin(t.dep) : ''}</td></tr>`;
+      }).join('') + '</table>';
+      const faster = uniq.find(o => better(o, best));
       if (faster) {
         bestArr = faster.arr;
-        html += `<div class="msg" style="border-color:var(--accent)">Mit Umstieg schneller: an ${hm(faster.arr)} statt ${hm(best.arr)} – siehe unten.</div>`;
-        html += '<h2 style="margin-top:12px">Schnellste Verbindung</h2>' + uniq.filter(o => o.arr < best.arr).slice(0, 2).map((o, i) => optHtml(o, i === 0)).join('');
+        html += `<div class="msg" style="border-color:var(--accent)">${arr ? `Mit Umstieg kannst du später los: ab ${hm(faster.dep)} statt ${hm(best.dep)}` : `Mit Umstieg schneller: an ${hm(faster.arr)} statt ${hm(best.arr)}`} – siehe unten.</div>`;
+        html += `<h2 style="margin-top:12px">${arr ? 'Passende Verbindung' : 'Schnellste Verbindung'}</h2>` + uniq.filter(o => better(o, best)).slice(0, 2).map(o => optHtml(o, o === faster, false, uniq.indexOf(o), bestLbl)).join('');
       }
     } else if (uniq.length) {
       bestArr = uniq[0].arr;
-      html += `<div class="sub" style="margin-bottom:4px">Kein passender Favorit – schnellste Verbindungen (Umstieg mind. ${MIN_CHG} min, kein Fußweg zur Haltestelle):</div>`;
-      html += uniq.slice(0, 3).map((o, i) => optHtml(o, i === 0)).join('');
+      html += `<div class="sub" style="margin-bottom:4px">Kein passender Favorit – ${arr ? `Verbindungen mit Ankunft bis ${timeVal}` : 'schnellste Verbindungen'} (Umstieg mind. ${MIN_CHG} min, kein Fußweg zur Haltestelle) · antippen zum Anpinnen:</div>`;
+      html += uniq.slice(0, 3).map((o, i) => optHtml(o, i === 0, false, i, bestLbl)).join('');
     } else {
-      html += `<div class="err">Gerade keine passende Verbindung gefunden.</div>`;
+      html += `<div class="err">${arr ? `Keine Verbindung gefunden, die bis ${timeVal} ankommt.` : 'Gerade keine passende Verbindung gefunden.'}</div>`;
     }
+    if (!nowMode()) html = `<div class="tag" style="margin:2px 0 6px">Suche ${esc(timeLabel().replace('· ', ''))}</div>` + html;
     box.innerHTML = walkHtml(bestArr) + head + html;
   } catch (e) { box.innerHTML = walkHtml(null) + head + `<div class="err">${esc(e.message)}</div>`; }
 }
 
-function optHtml(o, best) {
+function optHtml(o, best, compact = false, idx = -1, bestLbl = 'am schnellsten') {
   const dur = minutes(o.arr - o.dep);
   const rideLi = s => `<li><b>${hm(s.depS)}</b>${s.hasRT && s.delay ? ` <span class="${s.delay > 0 ? 'warn' : 'ok'}">${s.delay > 0 ? '+' : ''}${s.delay}</span>` : ''} <span class="${lineCls(s)}">${esc(s.line)}</span>${esc(s.from)}${s.plat ? ' (Steig ' + esc(s.plat) + ')' : ''} → ${esc(s.to)} <span class="tag">an ${hm(s.arr)}</span>${s.msgs.map(m => `<div class="msg">${esc(m)}</div>`).join('')}</li>`;
   const walkLi = (s, i) => {
@@ -893,8 +1033,9 @@ function optHtml(o, best) {
     return s.from === s.to ? `<li class="walk">Umstieg in ${esc(s.from)}${gap}</li>` : `<li class="walk">Fußweg zum Umstieg: ${esc(s.from)} → ${esc(s.to)}${gap}</li>`;
   };
   const lines = o.secs.map((s, i) => s.walk ? walkLi(s, i) : rideLi(s)).join('');
-  return `<div class="opt"><div class="head">${best ? '<span class="best">am schnellsten</span>' : ''}<span class="big">${hm(o.dep)} → ${hm(o.arr)}</span>
-    <span class="sub">${dur} min · ${o.chg ? o.chg + '× umsteigen' + (isFinite(o.minGap) ? `, kürzester Umstieg ${o.minGap} min` : '') : 'direkt'} · ${inMin(o.dep)}</span></div>
+  const pinned = idx >= 0 && isPinnedTrip(pinFromOpt(o));
+  return `<div class="opt${idx >= 0 ? ' pick' : ''}${pinned ? ' pinned' : ''}"${idx >= 0 ? ` data-pinopt="${idx}" title="Antippen zum Anpinnen"` : ''}><div class="head">${best ? `<span class="best">${bestLbl}</span>` : ''}<span class="big">${hm(o.dep)} → ${hm(o.arr)}</span>
+    <span class="sub">${dur} min · ${o.chg ? o.chg + '× umsteigen' + (isFinite(o.minGap) ? `, kürzester Umstieg ${o.minGap} min` : '') : 'direkt'}${sameDay(o.dep, new Date()) ? ' · ' + inMin(o.dep) : ''}${compact && o.rides[0] ? ' · ab ' + esc(o.rides[0].from) : ''}</span></div>
     <ul class="seclist">${lines}</ul></div>`;
 }
 
@@ -926,7 +1067,7 @@ async function refresh(forceCal = false) {
   syncDayControls();
   await loadCalendar(forceCal);
   const info = renderDayCard();
-  await Promise.all([renderCommute(info), renderFavs(info.mode), $('#homeCard').classList.contains('show') && homeState.stops.length ? renderHome() : null]);
+  await Promise.all([renderPins(), renderCommute(info), renderFavs(info.mode), $('#homeCard').classList.contains('show') && homeState.stops.length ? renderHome() : null]);
   $('#status').textContent = 'Stand ' + hm(new Date());
   busy = false;
 }
@@ -936,6 +1077,19 @@ $('#daySeg').onclick = e => { const b = e.target.closest('button'); if (!b) retu
 $('#dateInp').onchange = e => { if (!e.target.value) return; const [y, m, d] = e.target.value.split('-'); selDay = new Date(+y, m - 1, +d); refresh(); };
 $('#modeSeg').onclick = e => { const b = e.target.closest('button'); if (!b) return; store.set('override_' + ymd(selDay), b.dataset.m === 'auto' ? null : b.dataset.m); refresh(); };
 $('#refreshBtn').onclick = () => refresh(true);
+function syncTimeControls() {
+  document.querySelectorAll('#tmSeg button').forEach(b => b.classList.toggle('on', b.dataset.t === timeMode));
+  $('#tmInp').disabled = timeMode === 'now';
+}
+$('#tmSeg').onclick = e => {
+  const b = e.target.closest('[data-t]'); if (!b) return;
+  timeMode = b.dataset.t;
+  if (timeMode !== 'now' && !timeVal) { const n = new Date(); timeVal = `${pad(n.getHours())}:${pad(n.getMinutes())}`; $('#tmInp').value = timeVal; }
+  syncTimeControls(); refresh();
+  if ($('#homeCard').classList.contains('show') && homeState.stops.length) renderHome();
+};
+$('#tmInp').onchange = e => { timeVal = e.target.value; if (timeMode === 'now') timeMode = 'dep'; syncTimeControls(); refresh(); };
+syncTimeControls();
 
 function openSettings() {
   const st = settings();
