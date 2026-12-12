@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v8</title>
+<title>Mein Fahrplan · v9</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -141,7 +141,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v8</small></h1>
+  <h1>Mein Fahrplan <small>v9</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -204,9 +204,10 @@
 
 <dialog id="settings">
   <h3 style="margin-top:0">Einstellungen</h3>
-  <label for="icsUrl">Google Kalender – geheime iCal-Adresse</label>
-  <input type="url" id="icsUrl" placeholder="https://calendar.google.com/calendar/ical/…/private-…/basic.ics">
-  <p>Google Kalender → Einstellungen → dein Kalender → „Kalender integrieren“ → „Geheime Adresse im iCal-Format“. Die Adresse bleibt nur in diesem Browser gespeichert. Damit sie geladen werden kann, muss die Seite über <code>fahrplan_server.py</code> laufen (nicht per Doppelklick).</p>
+  <label for="icsUrl">Google Kalender – Adresse</label>
+  <input type="url" id="icsUrl" placeholder="https://script.google.com/macros/s/…/exec?token=…">
+  <p><b>Empfohlen (geht überall, auch auf GitHub/Handy):</b> die Web-App-Adresse deines Apps-Scripts „Kalender für Fahrplan“ inkl. <code>?token=…</code>.<br>
+  Alternativ die „Privatadresse im iCal-Format“ – die funktioniert aber nur, wenn die Seite über <code>fahrplan_server.py</code> läuft. Die Adresse bleibt nur in diesem Browser gespeichert.</p>
   <label>Zuhause-Haltestellen (Ziel für „Nach Hause“)</label>
   <div class="chk" id="homeChk"></div>
   <label>Heimnetz (Zuhause-Erkennung)</label>
@@ -232,7 +233,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v8';
+const VERSION = 'v9';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -427,23 +428,42 @@ async function fetchIcs(url) {
   try { const r = await fetch(url); if (r.ok) return await r.text(); } catch {}
   let r;
   try { r = await fetch('/ics?url=' + encodeURIComponent(url)); } catch { r = null; }
-  if (!r || r.status === 404) throw new Error('Kalender geht nur, wenn die Seite über fahrplan_server.py läuft');
+  if (!r || r.status === 404) throw new Error('Eine iCal-Adresse geht nur über fahrplan_server.py – nimm hier die Apps-Script-Adresse, die geht überall');
   if (!r.ok) throw new Error('Proxy-Antwort ' + r.status + ': ' + (await r.text()).slice(0, 120));
   return await r.text();
+}
+// Apps-Script-Web-App: liefert schon gefilterte Termine als JSON (CORS erlaubt)
+const isScriptUrl = u => /^https:\/\/script\.google(usercontent)?\.com\//.test(u);
+function localDate(str) { const [y, m, d] = str.split('-').map(Number); return new Date(y, m - 1, d); }
+async function fetchScriptEvents(url) {
+  let r;
+  try { r = await fetch(url + (url.includes('?') ? '&' : '?') + 'days=180', { cache: 'no-store' }); }
+  catch { throw new Error('Apps-Script nicht erreichbar – ist die Web-App für „Jeder“ bereitgestellt?'); }
+  let j; try { j = await r.json(); } catch { throw new Error('Apps-Script hat kein JSON geliefert – Bereitstellung/Adresse prüfen'); }
+  if (j.error) throw new Error('Apps-Script: ' + j.error);
+  return (j.events || []).map(e => ({
+    summary: e.title, exdates: [],
+    start: e.allDay ? { date: localDate(e.start), allDay: true } : { date: new Date(e.start), allDay: false },
+    end:   e.allDay ? { date: localDate(e.end),   allDay: true } : { date: new Date(e.end),   allDay: false },
+  }));
+}
+async function readCalendar(url) {
+  if (isScriptUrl(url)) return await fetchScriptEvents(url);
+  const txt = await fetchIcs(url);
+  if (!/BEGIN:VCALENDAR/.test(txt)) throw new Error('Antwort ist kein iCal');
+  const evs = parseIcs(txt);
+  for (const ex of evs.filter(e => e.recurrenceId)) {
+    const base = evs.find(e => e.rrule && e.summary === ex.summary);
+    if (base) base.exdates.push(ymd(ex.recurrenceId.date));
+  }
+  return evs;
 }
 async function loadCalendar(force = false) {
   const { icsUrl } = settings();
   if (!icsUrl) { calCache = { events: null, loadedAt: 0, error: null }; return; }
   if (!force && calCache.events && Date.now() - calCache.loadedAt < 15 * 60000) return;
   try {
-    const txt = await fetchIcs(icsUrl);
-    if (!/BEGIN:VCALENDAR/.test(txt)) throw new Error('Antwort ist kein iCal');
-    calCache = { events: parseIcs(txt), loadedAt: Date.now(), error: null };
-    // Override-Ausnahmen (RECURRENCE-ID) als Ausnahmen der Serie werten
-    for (const ex of calCache.events.filter(e => e.recurrenceId)) {
-      const base = calCache.events.find(e => e.rrule && e.summary === ex.summary);
-      if (base) base.exdates.push(ymd(ex.recurrenceId.date));
-    }
+    calCache = { events: await readCalendar(icsUrl), loadedAt: Date.now(), error: null };
   } catch (e) {
     calCache = { events: null, loadedAt: 0, error: e.message };
   }
@@ -1258,8 +1278,7 @@ $('#saveSettings').onclick = () => {
 $('#testCal').onclick = async () => {
   const out = $('#testOut'); out.textContent = 'Teste…';
   try {
-    const txt = await fetchIcs($('#icsUrl').value.trim());
-    const evs = parseIcs(txt);
+    const evs = await readCalendar($('#icsUrl').value.trim());
     const kwS = ($('#kwSchool').value || 'Berufsschule').toLowerCase();
     const kwO = ($('#kwOff').value || 'Urlaub').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
     const nS = evs.filter(e => (e.summary || '').toLowerCase().includes(kwS)).length;
