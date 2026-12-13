@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v9</title>
+<title>Mein Fahrplan · v10</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -141,7 +141,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v9</small></h1>
+  <h1>Mein Fahrplan <small>v10</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -233,7 +233,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v9';
+const VERSION = 'v10';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -313,6 +313,13 @@ const store = {
   set(k, v) { try { localStorage.setItem('mf_' + k, JSON.stringify(v)); } catch {} },
 };
 const settings = () => Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}));
+// Eingefügte Adressen bereinigen: Leerzeichen, Zeilenumbrüche, unsichtbare Zeichen, „schöne“ Bindestriche/Anführungszeichen
+function cleanUrl(u) {
+  return String(u || '')
+    .replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .replace(/[\u201C\u201D\u201E\u00AB\u00BB"'`<>]/g, '');
+}
 
 // HAFAS-Zeit "HHMMSS" oder "DDHHMMSS" relativ zu Datum "YYYYMMDD" -> Date
 function hTime(dateStr, t) {
@@ -440,7 +447,7 @@ async function fetchScriptEvents(url) {
   try { r = await fetch(url + (url.includes('?') ? '&' : '?') + 'days=180', { cache: 'no-store' }); }
   catch { throw new Error('Apps-Script nicht erreichbar – ist die Web-App für „Jeder“ bereitgestellt?'); }
   let j; try { j = await r.json(); } catch { throw new Error('Apps-Script hat kein JSON geliefert – Bereitstellung/Adresse prüfen'); }
-  if (j.error) throw new Error('Apps-Script: ' + j.error);
+  if (j.error) throw new Error('Apps-Script: Schlüssel falsch (Tippfehler beim Einfügen?) – am einfachsten den Einrichtungs-Link nochmal öffnen');
   return (j.events || []).map(e => ({
     summary: e.title, exdates: [],
     start: e.allDay ? { date: localDate(e.start), allDay: true } : { date: new Date(e.start), allDay: false },
@@ -448,6 +455,8 @@ async function fetchScriptEvents(url) {
   }));
 }
 async function readCalendar(url) {
+  url = cleanUrl(url);
+  if (isScriptUrl(url) && !/[?&]token=[^&]+/.test(url)) throw new Error('In der Adresse fehlt der Schlüssel „?token=…“ am Ende');
   if (isScriptUrl(url)) return await fetchScriptEvents(url);
   const txt = await fetchIcs(url);
   if (!/BEGIN:VCALENDAR/.test(txt)) throw new Error('Antwort ist kein iCal');
@@ -1272,7 +1281,7 @@ $('#homeNetSet').onclick = async () => { $('#homeNetInfo').textContent = 'Ermitt
 $('#homeNetForget').onclick = () => { try { localStorage.removeItem('mf_homeIp'); } catch {} $('#homeNetInfo').textContent = 'Heimnetz vergessen.'; };
 $('#saveSettings').onclick = () => {
   const home = [...document.querySelectorAll('#homeChk input:checked')].map(i => i.value);
-  store.set('settings', { icsUrl: $('#icsUrl').value.trim(), kwSchool: $('#kwSchool').value.trim() || 'Berufsschule', kwOff: $('#kwOff').value.trim() || 'Urlaub', home: home.length ? home : DEFAULT_SETTINGS.home });
+  store.set('settings', { icsUrl: cleanUrl($('#icsUrl').value), kwSchool: $('#kwSchool').value.trim() || 'Berufsschule', kwOff: $('#kwOff').value.trim() || 'Urlaub', home: home.length ? home : DEFAULT_SETTINGS.home });
   $('#settings').close(); refresh(true);
 };
 $('#testCal').onclick = async () => {
@@ -1287,6 +1296,17 @@ $('#testCal').onclick = async () => {
   } catch (e) { out.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 };
 
+// Einrichtungs-Link: …/fahrplan/#kalender=<Adresse> speichert die Kalender-Adresse ohne Abtippen
+(function setupFromLink() {
+  const m = location.hash.match(/^#kalender=(.+)$/);
+  if (!m) return;
+  let u = ''; try { u = cleanUrl(decodeURIComponent(m[1])); } catch {}
+  history.replaceState(null, '', location.pathname + location.search); // Adresse aus der Leiste entfernen
+  if (!isScriptUrl(u) && !/^https:\/\/calendar\.google\.com\//.test(u)) return;
+  const st = Object.assign({}, store.get('settings', {})); st.icsUrl = u; store.set('settings', st);
+  calCache = { events: null, loadedAt: 0, error: null };
+  setTimeout(() => { const c = $('#calInfo'); if (c) c.insertAdjacentHTML('afterbegin', '<div class="ok" style="font-weight:600">Kalender wurde eingerichtet ✓</div>'); }, 2500);
+})();
 selDay = defaultDay();
 refresh();
 // Echtzeit alle 60 s aktualisieren, solange "heute" gewählt ist; sonst alle 5 min
