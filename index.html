@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v10</title>
+<title>Mein Fahrplan · v11</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -141,7 +141,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v10</small></h1>
+  <h1>Mein Fahrplan <small>v11</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -205,8 +205,8 @@
 <dialog id="settings">
   <h3 style="margin-top:0">Einstellungen</h3>
   <label for="icsUrl">Google Kalender – Adresse</label>
-  <input type="url" id="icsUrl" placeholder="https://script.google.com/macros/s/…/exec?token=…">
-  <p><b>Empfohlen (geht überall, auch auf GitHub/Handy):</b> die Web-App-Adresse deines Apps-Scripts „Kalender für Fahrplan“ inkl. <code>?token=…</code>.<br>
+  <input type="text" id="icsUrl" placeholder="Schlüssel (z. B. gIjB…) oder komplette Adresse" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <p><b>Empfohlen (geht überall, auch auf GitHub/Handy):</b> einfach den <b>Schlüssel</b> deines Apps-Scripts „Kalender für Fahrplan“ eintragen – die Seite ergänzt die Adresse selbst. Die komplette Web-App-Adresse inkl. <code>?token=…</code> geht auch.<br>
   Alternativ die „Privatadresse im iCal-Format“ – die funktioniert aber nur, wenn die Seite über <code>fahrplan_server.py</code> läuft. Die Adresse bleibt nur in diesem Browser gespeichert.</p>
   <label>Zuhause-Haltestellen (Ziel für „Nach Hause“)</label>
   <div class="chk" id="homeChk"></div>
@@ -233,7 +233,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v10';
+const VERSION = 'v11';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -314,7 +314,16 @@ const store = {
 };
 const settings = () => Object.assign({}, DEFAULT_SETTINGS, store.get('settings', {}));
 // Eingefügte Adressen bereinigen: Leerzeichen, Zeilenumbrüche, unsichtbare Zeichen, „schöne“ Bindestriche/Anführungszeichen
+// Adresse des eigenen Apps-Scripts (ohne Schlüssel nutzlos – antwortet dann nur „Zugriff verweigert“)
+const SCRIPT_BASE = 'https://script.google.com/macros/s/AKfycby8JTu0fQ46AlQ-6fmiE4TTiWGtt3Sf3w4w1SgAODGJWuiSL6tZ0Kx9_Gqp1jcvC7s7gQ/exec';
 function cleanUrl(u) {
+  const c = cleanRaw(u);
+  // nur der Schlüssel eingegeben -> vollständige Adresse bauen
+  if (/^[A-Za-z0-9_-]{12,}$/.test(c)) return SCRIPT_BASE + '?token=' + c;
+  // Script-Adresse ohne Schlüssel, aber Schlüssel hinten dran (z. B. „…/exec token=…“) wurde schon bereinigt
+  return c;
+}
+function cleanRaw(u) {
   return String(u || '')
     .replace(/[\s\u00A0\u200B-\u200D\u2060\uFEFF]/g, '')
     .replace(/[\u2010-\u2015\u2212]/g, '-')
@@ -456,7 +465,7 @@ async function fetchScriptEvents(url) {
 }
 async function readCalendar(url) {
   url = cleanUrl(url);
-  if (isScriptUrl(url) && !/[?&]token=[^&]+/.test(url)) throw new Error('In der Adresse fehlt der Schlüssel „?token=…“ am Ende');
+  if (isScriptUrl(url) && !/[?&]token=[^&]+/.test(url)) throw new Error('In der Adresse fehlt der Schlüssel – unter ⚙ einfach nur den Schlüssel eintragen oder den Einrichtungs-Link öffnen');
   if (isScriptUrl(url)) return await fetchScriptEvents(url);
   const txt = await fetchIcs(url);
   if (!/BEGIN:VCALENDAR/.test(txt)) throw new Error('Antwort ist kein iCal');
@@ -1296,17 +1305,21 @@ $('#testCal').onclick = async () => {
   } catch (e) { out.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
 };
 
-// Einrichtungs-Link: …/fahrplan/#kalender=<Adresse> speichert die Kalender-Adresse ohne Abtippen
-(function setupFromLink() {
-  const m = location.hash.match(/^#kalender=(.+)$/);
-  if (!m) return;
-  let u = ''; try { u = cleanUrl(decodeURIComponent(m[1])); } catch {}
-  history.replaceState(null, '', location.pathname + location.search); // Adresse aus der Leiste entfernen
-  if (!isScriptUrl(u) && !/^https:\/\/calendar\.google\.com\//.test(u)) return;
+// Einrichtungs-Link: …/fahrplan/?kalender=<Schlüssel oder Adresse> (auch #kalender=…) speichert den Kalender ohne Abtippen
+function setupFromLink() {
+  const q = new URLSearchParams(location.search).get('kalender');
+  const h = (location.hash.match(/^#kalender=(.+)$/) || [])[1];
+  const raw = q || h; if (!raw) return false;
+  let u = ''; try { u = cleanUrl(q ? raw : decodeURIComponent(raw)); } catch {}
+  history.replaceState(null, '', location.pathname); // Schlüssel aus der Adressleiste entfernen
+  if (!isScriptUrl(u) && !/^https:\/\/calendar\.google\.com\//.test(u)) return false;
   const st = Object.assign({}, store.get('settings', {})); st.icsUrl = u; store.set('settings', st);
   calCache = { events: null, loadedAt: 0, error: null };
-  setTimeout(() => { const c = $('#calInfo'); if (c) c.insertAdjacentHTML('afterbegin', '<div class="ok" style="font-weight:600">Kalender wurde eingerichtet ✓</div>'); }, 2500);
-})();
+  setTimeout(() => { const c = $('#calInfo'); if (c && !/eingerichtet/.test(c.textContent)) c.insertAdjacentHTML('afterbegin', '<div class="ok" style="font-weight:600">Kalender wurde eingerichtet ✓</div>'); }, 2500);
+  return true;
+}
+setupFromLink();
+window.addEventListener('hashchange', () => { if (setupFromLink()) refresh(true); });
 selDay = defaultDay();
 refresh();
 // Echtzeit alle 60 s aktualisieren, solange "heute" gewählt ist; sonst alle 5 min
