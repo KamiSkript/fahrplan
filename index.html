@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v12</title>
+<title>Mein Fahrplan · v13</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -162,7 +162,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v12</small></h1>
+  <h1>Mein Fahrplan <small>v13</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -213,15 +213,15 @@
     <div id="calInfo" class="sub" style="margin-top:6px"></div>
   </section>
 
-  <section class="card" id="boardCard" hidden>
-    <h2>Abfahrten in deiner Nähe <span class="tag" id="boardTime"></span></h2>
-    <div id="board"><div class="sub">Lade…</div></div>
-  </section>
-
   <section class="card" id="commuteCard">
     <div class="daybar"><h2 id="commuteTitle" style="margin:0">Mein Weg</h2><span class="spacer"></span>
       <button class="btn delaybtn" id="delayBtn" title="Alternativen zeigen, falls der Anschluss nicht klappt">Verspätungsmodus</button></div>
     <div id="commute">…</div>
+  </section>
+
+  <section class="card" id="boardCard" hidden>
+    <h2>Abfahrten in deiner Nähe <span class="tag" id="boardTime"></span></h2>
+    <div id="board"><div class="sub">Lade…</div></div>
   </section>
 
   <section>
@@ -262,7 +262,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v12';
+const VERSION = 'v13';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -329,7 +329,13 @@ const DEFAULT_SETTINGS = { icsUrl: '', kwSchool: 'Berufsschule', kwOff: 'Urlaub'
 const MIN_CHG = 5; // Mindest-Umstiegszeit in Minuten (Nach Hause / Schule / Arbeit)
 const DELAY_MIN_CHG = 2; // Verspätungsmodus: mind. 2 min (mit Echtzeit) zum Umsteigen
 // Zuhause-Ansicht: Abfahrten dieser Haltestellen, in dieser Reihenfolge
-const BOARD_STOPS = ['nissen', 'klausdorfer', 'schwan', 'ellerbekBf'];
+const BOARD_STOPS = [
+  { k: 'nissen' },
+  { k: 'klausdorfer' },
+  { k: 'schwan', lines: ['71'] },          // am Schwanenseeplatz nur die 71
+  { k: 'ellerbekBf', railOnly: true },     // in Kiel-Ellerbek nur der Zug
+];
+const isRail = t => (t.cls & (1 | 2 | 4 | 8 | 16)) !== 0;
 // Ziele für die Standort-Buttons (Zuhause kommt aus den Einstellungen)
 const DESTS = {
   home:   { title: 'Nach Hause',        here: 'Du bist schon an deiner Haltestelle zu Hause.', stops: () => settings().home },
@@ -1098,6 +1104,7 @@ async function locate(force) {
 }
 
 async function goTo(dest, force = false) {
+  if (viewMode === 'home') { viewMode = 'all'; applyView(); } // auf die Ziel-Seite wechseln, Zuhause nicht mehr aktiv
   homeState.dest = dest;
   document.querySelectorAll('#goSeg button').forEach(b => b.classList.toggle('on', b.dataset.go === dest));
   $('#goTitle').textContent = DESTS[dest].title;
@@ -1377,12 +1384,14 @@ async function renderBoard() {
   if (viewMode !== 'home') return;
   const box = $('#board'), when = queryTime();
   $('#boardTime').textContent = nowMode() && sameDay(selDay, new Date()) ? '· ab jetzt' : `· ab ${hm(when)}${sameDay(selDay, new Date()) ? '' : ' am ' + selDay.toLocaleDateString('de-DE')}`;
-  const parts = await Promise.all(BOARD_STOPS.map(async k => {
+  const parts = await Promise.all(BOARD_STOPS.map(async cfg => {
+    const k = cfg.k;
     try {
       const [all, toBus, toRail, toWell] = await Promise.all([
         stationBoard(k, when), stationBoard(k, when, 'hauptbf'), stationBoard(k, when, 'hbf'), stationBoard(k, when, 'wellingdorf')]);
       const hbfSet = new Set([...toBus, ...toRail].map(t => t.jid)), wellSet = new Set(toWell.map(t => t.jid));
-      const future = all.filter(t => t.dep >= new Date(when.getTime() - 60000));
+      const future = all.filter(t => t.dep >= new Date(when.getTime() - 60000)
+        && (!cfg.lines || cfg.lines.includes(t.line)) && (!cfg.railOnly || isRail(t)));
       const nine = future.filter(t => t.line === '9'), rest = future.filter(t => t.line !== '9');
       let html = `<div class="bstop"><h3>${esc(S[k].name)}</h3><div class="bcols">
         <div class="bcol"><h4>→ Richtung Hauptbahnhof</h4>${boardRows(rest.filter(t => hbfSet.has(t.jid)))}</div>
@@ -1412,7 +1421,18 @@ async function detectHomeForView() {
   if (!home && viewMode === 'home') { viewMode = 'all'; applyView(); }
 }
 let homeViewDecided = false;
-$('#homeViewBtn').onclick = () => { viewMode = viewMode === 'home' ? 'all' : 'home'; applyView(); if (viewMode === 'home') renderBoard(); };
+$('#homeViewBtn').onclick = () => {
+  const goOpen = $('#homeCard').classList.contains('show');
+  if (viewMode === 'home' && !goOpen) viewMode = 'all';
+  else {
+    viewMode = 'home';
+    // Ziel-Seite schließen, damit nur die Zuhause-Ansicht aktiv ist
+    $('#homeCard').classList.remove('show');
+    document.querySelectorAll('#goSeg button').forEach(b => b.classList.remove('on'));
+    $('#zielBox').classList.remove('on');
+  }
+  applyView(); if (viewMode === 'home') { renderBoard(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
+};
 $('#favToggle').onclick = () => { favOpen = !favOpen; applyView(); };
 
 /* =========================================================
