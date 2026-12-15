@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v13</title>
+<title>Mein Fahrplan · v14</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -125,7 +125,8 @@
   .citychk input{margin:0;accent-color:var(--accent)}
   .zielbox input[type=text]{border:0;background:transparent;padding:6px 8px;width:170px;font:inherit;color:var(--ink)}
   .zielbox input[type=text]:focus{outline:none}
-  #cityInp{width:110px!important;border-right:1px solid var(--line)!important}
+  #zielCityInp,#startCityInp{width:110px!important;border-right:1px solid var(--line)!important}
+  #startBox.on{box-shadow:0 0 0 2px var(--warn);border-color:var(--warn)}
   .sug{position:absolute;top:calc(100% + 4px);left:0;right:0;min-width:280px;max-height:360px;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);z-index:20}
   .sug div{padding:7px 10px;cursor:pointer;display:flex;gap:8px;align-items:baseline}
   .sug div.act,.sug div:hover{background:var(--bg)}
@@ -162,7 +163,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v13</small></h1>
+  <h1>Mein Fahrplan <small>v14</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -177,11 +178,20 @@
   <div class="seg goseg" id="goSeg" title="Vom aktuellen Standort aus">
     <button data-go="home">⌂ Nach Hause</button><button data-go="school">Zur Schule</button><button data-go="work">Zur Arbeit</button>
   </div>
+  <div class="zielbox" id="startBox">
+    <label class="citychk" title="Nur Haltestellen in dieser Stadt vorschlagen – Haken raus für eine andere Stadt">
+      <input type="checkbox" id="startCityChk" checked><span id="startCityName">Kiel</span>
+    </label>
+    <input type="text" id="startCityInp" placeholder="Stadt" autocomplete="off" hidden>
+    <input type="text" id="startInp" placeholder="Start: mein Standort" autocomplete="off" aria-autocomplete="list" aria-controls="startList">
+    <button class="icon" id="startClear" type="button" title="Start löschen – wieder vom aktuellen Standort" hidden>✕</button>
+    <div class="sug" id="startList" role="listbox" hidden></div>
+  </div>
   <div class="zielbox" id="zielBox">
     <label class="citychk" title="Nur Haltestellen in dieser Stadt vorschlagen – Haken raus für eine andere Stadt">
-      <input type="checkbox" id="cityChk" checked><span id="cityName">Kiel</span>
+      <input type="checkbox" id="zielCityChk" checked><span id="zielCityName">Kiel</span>
     </label>
-    <input type="text" id="cityInp" placeholder="Stadt" autocomplete="off" hidden>
+    <input type="text" id="zielCityInp" placeholder="Stadt" autocomplete="off" hidden>
     <input type="text" id="zielInp" placeholder="Ziel …" autocomplete="off" aria-autocomplete="list" aria-controls="zielList">
     <div class="sug" id="zielList" role="listbox" hidden></div>
   </div>
@@ -262,7 +272,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v13';
+const VERSION = 'v14';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -1113,10 +1123,14 @@ async function goTo(dest, force = false) {
   card.classList.add('show'); card.scrollIntoView({ behavior: 'smooth', block: 'start' });
   box.innerHTML = '<div class="sub">Bestimme deinen Standort…</div>';
   try {
-    const loc = await locate(force);
-    homeState.coords = loc.coords; homeState.atHome = loc.atHome; homeState.how = loc.how;
+    const loc = startKey && S[startKey]
+      ? { coords: { latitude: S[startKey].y / 1e6, longitude: S[startKey].x / 1e6, accuracy: 0 }, atHome: false, how: 'Start: ' + S[startKey].name, fixed: true }
+      : await locate(force);
+    homeState.coords = loc.coords; homeState.atHome = loc.atHome; homeState.how = loc.how; homeState.fixed = !!loc.fixed;
     box.innerHTML = '<div class="sub">Suche Haltestellen in der Nähe…</div>';
-    const [stops, walk] = await Promise.all([nearbyStops(homeState.coords), walkInfo(homeState.coords, DESTS[dest].stops())]);
+    const [stops, walk] = await Promise.all([
+      homeState.fixed ? Promise.resolve([{ name: S[startKey].name, lid: `A=1@L=${S[startKey].id}@`, dist: 0 }]) : nearbyStops(homeState.coords),
+      walkInfo(homeState.coords, DESTS[dest].stops())]);
     homeState.stops = stops; homeState.walk = walk; homeState.sel = 0;
     if (!homeState.stops.length) { box.innerHTML = walkHtml(null) + '<div class="err">Keine Haltestelle im Umkreis von 1,5 km gefunden.</div>'; return; }
     await renderHome();
@@ -1147,10 +1161,12 @@ async function renderHome() {
   const chips = '<div class="near">' + homeState.stops.slice(0, 4).map((s, i) =>
     `<button data-near="${i}" class="${i === homeState.sel ? 'on' : ''}">${esc(s.name)} · ${s.dist} m</button>`).join('') + '</div>';
   const acc = homeState.coords && homeState.coords.accuracy;
-  const locLine = homeState.atHome
+  const locLine = homeState.fixed
+    ? `<div class="sub">Start: <b>${esc(stop.name)}</b> (selbst gewählt) · <a href="#" id="useGps">Meinen Standort verwenden</a></div>`
+    : homeState.atHome
     ? `<div class="sub">Standort: <b class="ok">Zuhause</b> (${esc(homeState.how)}) · <a href="#" id="notHome">Ich bin nicht zuhause</a></div>`
     : `<div class="sub">Standort: ${esc(homeState.how)}${acc ? ` (± ${fmtDist(acc)})` : ''}${acc > 1000 ? ' – <span class="warn">sehr ungenau, Haltestellen evtl. falsch</span>' : ''} · <a href="#" id="isHome">Ich bin zuhause</a></div>`;
-  let head = locLine + `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips;
+  let head = homeState.fixed ? locLine : locLine + `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips;
   if (homeState.atHome && homeState.dest === 'home') { box.innerHTML = locLine + '<div class="ok" style="font-weight:600">Du bist zuhause.</div>'; return; }
   const startKey = keyByName(stop.name);
   if (startKey && destKeys.includes(startKey)) {
@@ -1230,6 +1246,7 @@ $('#homeClose').onclick = () => { $('#homeCard').classList.remove('show'); docum
 $('#home').addEventListener('click', e => {
   const b = e.target.closest('[data-near]'); if (b) { homeState.sel = +b.dataset.near; renderHome(); return; }
   if (e.target.id === 'notHome') { e.preventDefault(); goTo(homeState.dest, true); }
+  if (e.target.id === 'useGps') { e.preventDefault(); setStart(null); }
   if (e.target.id === 'isHome') { e.preventDefault(); publicIp().then(ip => { learnHomeIp(ip); goTo(homeState.dest); }); }
 });
 
@@ -1263,12 +1280,6 @@ async function detectCity() {
   } catch {}
   return cityState.name;
 }
-function showCity() { $('#cityName').textContent = cityState.name; }
-
-function activeCity() {
-  if ($('#cityChk').checked) return cityState.name;
-  return $('#cityInp').value.trim();
-}
 function stripCity(name, city) {
   if (!city) return name;
   const n = name.toLowerCase(), c = city.toLowerCase();
@@ -1282,78 +1293,103 @@ function matches(rest, q) {
   if (r.split(/[\s\-\/(]+/).some(w => w.startsWith(qq))) return 1; // ein Wort beginnt damit
   return 0;
 }
-
-let sugSeq = 0, sugItems = [], sugIdx = -1;
-async function updateSuggestions() {
-  const q = $('#zielInp').value.trim(), list = $('#zielList'), seq = ++sugSeq;
-  if (!q) { list.hidden = true; return; }
-  const city = activeCity();
-  const counts = zielCounts();
-  const found = new Map();
-  // 1) bereits gewählte Ziele (Gewichtung) – auch ohne Serverantwort sofort da
-  for (const [id, z] of Object.entries(counts)) {
-    const rest = city ? stripCity(z.name, city) : z.name;
-    if (rest !== null && matches(rest, q)) found.set(id, { id, name: z.name, rest, x: z.x, y: z.y, n: z.n, m: matches(rest, q) });
-  }
-  renderSug(found, city);
-  // 2) nah.sh-Suche
-  try {
-    const res = await hafas('LocMatch', { input: { field: 'S', loc: { name: (city ? city + ' ' : '') + q, type: 'S' }, maxLoc: 50 } });
-    if (seq !== sugSeq) return; // veraltete Antwort
-    for (const l of (res.match && res.match.locL) || []) {
-      if (l.type !== 'S' || !l.extId) continue;
-      const rest = city ? stripCity(l.name, city) : l.name;
-      if (rest === null) continue;
-      const m = matches(rest, q); if (!m) continue;
-      if (!found.has(l.extId)) found.set(l.extId, { id: l.extId, name: l.name, rest, x: l.crd && l.crd.x, y: l.crd && l.crd.y, n: (counts[l.extId] || {}).n || 0, m });
+// Haltestellen-Auswahl mit Vorschlägen – gleich gebaut für „Start“ und „Ziel“
+function makePicker(px, countsKey, onChoose) {
+  const el = id => document.getElementById(px + id);
+  const P = { items: [], idx: -1, seq: 0, timer: null };
+  P.counts = () => store.get(countsKey, {});
+  P.city = () => el('CityChk').checked ? cityState.name : el('CityInp').value.trim();
+  P.showCity = () => { el('CityName').textContent = cityState.name; };
+  async function update() {
+    const q = el('Inp').value.trim(), list = el('List'), seq = ++P.seq;
+    if (!q) { list.hidden = true; return; }
+    const city = P.city(), counts = P.counts(), found = new Map();
+    // 1) schon gewählte Haltestellen (Gewichtung) – sofort da
+    for (const [id, z] of Object.entries(counts)) {
+      const rest = city ? stripCity(z.name, city) : z.name;
+      if (rest !== null && matches(rest, q)) found.set(id, { id, name: z.name, rest, x: z.x, y: z.y, n: z.n, m: matches(rest, q) });
     }
-    renderSug(found, city);
-  } catch (e) { if (seq === sugSeq && !found.size) list.innerHTML = `<div class="none">${esc(e.message)}</div>`; }
+    render(found, city);
+    // 2) nah.sh-Suche
+    try {
+      const res = await hafas('LocMatch', { input: { field: 'S', loc: { name: (city ? city + ' ' : '') + q, type: 'S' }, maxLoc: 50 } });
+      if (seq !== P.seq) return;
+      for (const l of (res.match && res.match.locL) || []) {
+        if (l.type !== 'S' || !l.extId) continue;
+        const rest = city ? stripCity(l.name, city) : l.name;
+        if (rest === null) continue;
+        const m = matches(rest, q); if (!m) continue;
+        if (!found.has(l.extId)) found.set(l.extId, { id: l.extId, name: l.name, rest, x: l.crd && l.crd.x, y: l.crd && l.crd.y, n: (counts[l.extId] || {}).n || 0, m });
+      }
+      render(found, city);
+    } catch (e) { if (seq === P.seq && !found.size) list.innerHTML = `<div class="none">${esc(e.message)}</div>`; }
+  }
+  function render(found, city) {
+    const list = el('List');
+    // häufig gewählt zuerst, dann „beginnt mit“, dann alphabetisch
+    P.items = [...found.values()].sort((a, b) => (b.n - a.n) || (b.m - a.m) || a.rest.localeCompare(b.rest, 'de'));
+    P.idx = P.items.length ? 0 : -1;
+    list.hidden = false;
+    list.innerHTML = P.items.length ? P.items.slice(0, 30).map((it, i) =>
+      `<div role="option" data-sug="${i}" class="${i === P.idx ? 'act' : ''}"><span>${esc(it.rest)}</span>${city ? `<span class="city">${esc(city)}</span>` : ''}${it.n ? `<span class="cnt">${it.n}× gewählt</span>` : ''}</div>`).join('')
+      : `<div class="none">Keine Haltestelle${city ? ' in ' + esc(city) : ''} gefunden …</div>`;
+  }
+  function choose(i) {
+    const it = P.items[i]; if (!it) return;
+    const counts = P.counts();
+    const c = counts[it.id] || { n: 0, name: it.name, x: it.x, y: it.y };
+    c.n++; c.last = Date.now(); c.name = it.name; if (it.x) { c.x = it.x; c.y = it.y; }
+    counts[it.id] = c; store.set(countsKey, counts);
+    const key = registerStop(it.id, it.name, it.x, it.y);
+    el('Inp').value = it.rest; el('List').hidden = true;
+    onChoose(key, it);
+  }
+  const inp = el('Inp'), list = el('List');
+  inp.addEventListener('input', () => { clearTimeout(P.timer); P.timer = setTimeout(update, 180); });
+  inp.addEventListener('focus', () => { inp.select(); if (el('CityChk').checked) detectCity().then(P.showCity); if (inp.value.trim()) update(); });
+  inp.addEventListener('keydown', e => {
+    if (list.hidden && e.key !== 'Enter') return;
+    const max = Math.min(P.items.length, 30);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault(); if (!max) return;
+      P.idx = (P.idx + (e.key === 'ArrowDown' ? 1 : -1) + max) % max;
+      list.querySelectorAll('[data-sug]').forEach((d, i) => d.classList.toggle('act', i === P.idx));
+      list.querySelector('.act')?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') { e.preventDefault(); if (P.idx >= 0) choose(P.idx); }
+    else if (e.key === 'Escape') list.hidden = true;
+  });
+  list.addEventListener('mousedown', e => { const d = e.target.closest('[data-sug]'); if (d) { e.preventDefault(); choose(+d.dataset.sug); } });
+  document.addEventListener('click', e => { if (!e.target.closest('#' + px + 'Box')) list.hidden = true; });
+  el('CityChk').addEventListener('change', () => {
+    const on = el('CityChk').checked;
+    el('CityInp').hidden = on; el('CityName').style.opacity = on ? '1' : '.45';
+    if (!on) { el('CityInp').value = ''; el('CityInp').focus(); } else { detectCity().then(P.showCity); inp.focus(); }
+    if (inp.value.trim()) update();
+  });
+  el('CityInp').addEventListener('input', () => { clearTimeout(P.timer); P.timer = setTimeout(update, 250); });
+  el('CityInp').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.focus(); } });
+  P.showCity();
+  return P;
 }
-function renderSug(found, city) {
-  const list = $('#zielList');
-  // Gewichtung: häufig gewählt zuerst, dann „beginnt mit“, dann alphabetisch
-  sugItems = [...found.values()].sort((a, b) => (b.n - a.n) || (b.m - a.m) || a.rest.localeCompare(b.rest, 'de'));
-  sugIdx = sugItems.length ? 0 : -1;
-  list.hidden = false;
-  list.innerHTML = sugItems.length ? sugItems.slice(0, 30).map((it, i) =>
-    `<div role="option" data-sug="${i}" class="${i === sugIdx ? 'act' : ''}"><span>${esc(it.rest)}</span>${city ? `<span class="city">${esc(city)}</span>` : ''}${it.n ? `<span class="cnt">${it.n}× gewählt</span>` : ''}</div>`).join('')
-    : `<div class="none">Keine Haltestelle${city ? ' in ' + esc(city) : ''} gefunden …</div>`;
+function showCity() { zielPicker.showCity(); startPicker.showCity(); }
+
+// Ziel
+const zielPicker = makePicker('ziel', 'zielCounts', key => { zielKey = key; goTo('ziel'); });
+
+// Start: statt aktuellem Standort von dieser Haltestelle aus rechnen
+let startKey = null;
+Object.entries(store.get('startCounts', {})).forEach(([id, z]) => registerStop(id, z.name, z.x, z.y));
+function setStart(key) {
+  startKey = key;
+  $('#startBox').classList.toggle('on', !!key);
+  $('#startClear').hidden = !key;
+  if (!key) $('#startInp').value = '';
+  // offene Ziel-Seite neu berechnen, sonst – falls ein Ziel eingetragen ist – dorthin
+  if ($('#homeCard').classList.contains('show')) goTo(homeState.dest);
+  else if (key && zielKey && $('#zielInp').value.trim()) goTo('ziel');
 }
-function chooseSug(i) {
-  const it = sugItems[i]; if (!it) return;
-  const counts = zielCounts();
-  const c = counts[it.id] || { n: 0, name: it.name, x: it.x, y: it.y };
-  c.n++; c.last = Date.now(); c.name = it.name; if (it.x) { c.x = it.x; c.y = it.y; }
-  counts[it.id] = c; store.set('zielCounts', counts);
-  zielKey = registerStop(it.id, it.name, it.x, it.y);
-  $('#zielInp').value = it.rest; $('#zielList').hidden = true;
-  goTo('ziel');
-}
-let sugTimer = null;
-$('#zielInp').addEventListener('input', () => { clearTimeout(sugTimer); sugTimer = setTimeout(updateSuggestions, 180); });
-$('#zielInp').addEventListener('focus', () => { $('#zielInp').select(); if ($('#cityChk').checked) detectCity().then(showCity); if ($('#zielInp').value.trim()) updateSuggestions(); });
-$('#zielInp').addEventListener('keydown', e => {
-  const list = $('#zielList'); if (list.hidden && e.key !== 'Enter') return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault(); if (!sugItems.length) return;
-    sugIdx = (sugIdx + (e.key === 'ArrowDown' ? 1 : -1) + Math.min(sugItems.length, 30)) % Math.min(sugItems.length, 30);
-    list.querySelectorAll('[data-sug]').forEach((d, i) => d.classList.toggle('act', i === sugIdx));
-    list.querySelector('.act')?.scrollIntoView({ block: 'nearest' });
-  } else if (e.key === 'Enter') { e.preventDefault(); if (sugIdx >= 0) chooseSug(sugIdx); }
-  else if (e.key === 'Escape') list.hidden = true;
-});
-$('#zielList').addEventListener('mousedown', e => { const d = e.target.closest('[data-sug]'); if (d) { e.preventDefault(); chooseSug(+d.dataset.sug); } });
-document.addEventListener('click', e => { if (!e.target.closest('#zielBox')) $('#zielList').hidden = true; });
-$('#cityChk').addEventListener('change', () => {
-  const on = $('#cityChk').checked;
-  $('#cityInp').hidden = on; $('#cityName').style.opacity = on ? '1' : '.45';
-  if (!on) { $('#cityInp').value = ''; $('#cityInp').focus(); } else { detectCity().then(showCity); $('#zielInp').focus(); }
-  if ($('#zielInp').value.trim()) updateSuggestions();
-});
-$('#cityInp').addEventListener('input', () => { clearTimeout(sugTimer); sugTimer = setTimeout(updateSuggestions, 250); });
-$('#cityInp').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#zielInp').focus(); } });
-showCity();
+const startPicker = makePicker('start', 'startCounts', key => setStart(key));
+$('#startClear').onclick = () => setStart(null);
 
 /* =========================================================
    Zuhause-Ansicht: Abfahrten in der Nähe
