@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v14</title>
+<title>Mein Fahrplan · v15</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -163,7 +163,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v14</small></h1>
+  <h1>Mein Fahrplan <small>v15</small></h1>
   <div class="seg" id="daySeg">
     <button data-d="0">Heute</button><button data-d="1">Morgen</button>
   </div>
@@ -193,6 +193,7 @@
     </label>
     <input type="text" id="zielCityInp" placeholder="Stadt" autocomplete="off" hidden>
     <input type="text" id="zielInp" placeholder="Ziel …" autocomplete="off" aria-autocomplete="list" aria-controls="zielList">
+    <button class="icon" id="zielClear" type="button" title="Ziel löschen" hidden>✕</button>
     <div class="sug" id="zielList" role="listbox" hidden></div>
   </div>
   <span class="spacer"></span>
@@ -272,7 +273,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v14';
+const VERSION = 'v15';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -1374,7 +1375,21 @@ function makePicker(px, countsKey, onChoose) {
 function showCity() { zielPicker.showCity(); startPicker.showCity(); }
 
 // Ziel
-const zielPicker = makePicker('ziel', 'zielCounts', key => { zielKey = key; goTo('ziel'); });
+const zielPicker = makePicker('ziel', 'zielCounts', key => { zielKey = key; $('#zielClear').hidden = false; goTo('ziel'); });
+// ✕ beim Ziel: Eintrag löschen und die Ziel-Seite schließen
+function clearZiel() {
+  zielKey = null; $('#zielInp').value = ''; $('#zielList').hidden = true; $('#zielClear').hidden = true;
+  $('#zielBox').classList.remove('on');
+  if (homeState.dest === 'ziel' && $('#homeCard').classList.contains('show')) {
+    $('#homeCard').classList.remove('show');
+    if (atHomeNow) { viewMode = 'home'; applyView(); renderBoard(); }
+  }
+  $('#zielInp').focus();
+}
+$('#zielClear').onclick = clearZiel;
+// ✕ auch schon beim Tippen zeigen (Start und Ziel)
+$('#zielInp').addEventListener('input', () => { $('#zielClear').hidden = !$('#zielInp').value && !zielKey; });
+$('#startInp').addEventListener('input', () => { $('#startClear').hidden = !$('#startInp').value && !startKey; });
 
 // Start: statt aktuellem Standort von dieser Haltestelle aus rechnen
 let startKey = null;
