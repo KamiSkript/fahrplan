@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v16</title>
+<title>Mein Fahrplan · v17</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -154,6 +154,16 @@
   .dopt{padding:6px 0;border-top:1px solid var(--line);font-size:14px}
   .dopt:first-of-type{border-top:0}
   .dopt .big{font-weight:800;font-variant-numeric:tabular-nums}
+  .morebox{display:none;flex-basis:100%;flex-wrap:wrap;gap:10px;align-items:center;padding-top:8px;border-top:1px dashed var(--line)}
+  header.moreopen .morebox{display:flex}
+  .morebtn.active{border-color:var(--warn);color:var(--warn);font-weight:700}
+  .morebtn.active::after{content:" •"}
+  details.locinfo{margin:2px 0 8px}
+  details.locinfo summary{cursor:pointer;color:var(--muted);font-size:13px;list-style:none}
+  details.locinfo summary::-webkit-details-marker{display:none}
+  details.locinfo summary::after{content:" ▾"}
+  details.locinfo[open] summary::after{content:" ▴"}
+  details.locinfo > div{margin-top:4px}
   dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:560px;width:calc(100% - 32px)}
   dialog label{display:block;margin:10px 0 4px;font-weight:600;font-size:13px}
   dialog input{width:100%}
@@ -163,44 +173,47 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v16</small></h1>
-  <div class="seg" id="daySeg">
-    <button data-d="0">Heute</button><button data-d="1">Morgen</button>
-  </div>
-  <input type="date" id="dateInp" title="Datum wählen">
-  <div class="tmbox">
-    <div class="seg" id="tmSeg" title="Zeitpunkt für die Suche">
-      <button data-t="now">Jetzt</button><button data-t="dep">Ab</button><button data-t="arr">An</button>
-    </div>
-    <input type="time" id="tmInp" title="Abfahrt bzw. Ankunft">
-    <button class="icon" id="tmClear" type="button" title="Uhrzeit löschen – wieder „Jetzt“" hidden>✕</button>
-  </div>
+  <h1>Mein Fahrplan <small>v17</small></h1>
   <button class="btn homeviewbtn" id="homeViewBtn" hidden title="Zuhause-Ansicht: Abfahrten in deiner Nähe">⌂ Zuhause</button>
   <div class="seg goseg" id="goSeg" title="Vom aktuellen Standort aus">
     <button data-go="home">⌂ Nach Hause</button><button data-go="school">Zur Schule</button><button data-go="work">Zur Arbeit</button>
   </div>
-  <div class="zielbox" id="startBox">
-    <label class="citychk" title="Nur Haltestellen in dieser Stadt vorschlagen – Haken raus für eine andere Stadt">
-      <input type="checkbox" id="startCityChk" checked><span id="startCityName">Kiel</span>
-    </label>
-    <input type="text" id="startCityInp" placeholder="Stadt" autocomplete="off" hidden>
-    <input type="text" id="startInp" placeholder="Start: mein Standort" autocomplete="off" aria-autocomplete="list" aria-controls="startList">
-    <button class="icon" id="startClear" type="button" title="Start löschen – wieder vom aktuellen Standort" hidden>✕</button>
-    <div class="sug" id="startList" role="listbox" hidden></div>
-  </div>
-  <div class="zielbox" id="zielBox">
-    <label class="citychk" title="Nur Haltestellen in dieser Stadt vorschlagen – Haken raus für eine andere Stadt">
-      <input type="checkbox" id="zielCityChk" checked><span id="zielCityName">Kiel</span>
-    </label>
-    <input type="text" id="zielCityInp" placeholder="Stadt" autocomplete="off" hidden>
-    <input type="text" id="zielInp" placeholder="Ziel …" autocomplete="off" aria-autocomplete="list" aria-controls="zielList">
-    <button class="icon" id="zielClear" type="button" title="Ziel löschen" hidden>✕</button>
-    <div class="sug" id="zielList" role="listbox" hidden></div>
-  </div>
+  <button class="btn morebtn" id="moreBtn" type="button" aria-expanded="false" aria-controls="moreBox" title="Datum, Uhrzeit, Start und Ziel">Mehr ▾</button>
   <span class="spacer"></span>
   <span class="status" id="status">–</span>
   <button class="btn" id="refreshBtn" title="Neu laden">↻</button>
   <button class="btn" id="settingsBtn" title="Einstellungen">⚙</button>
+  <div class="morebox" id="moreBox">
+    <div class="seg" id="daySeg">
+      <button data-d="0">Heute</button><button data-d="1">Morgen</button>
+    </div>
+    <input type="date" id="dateInp" title="Datum wählen">
+    <div class="tmbox">
+      <div class="seg" id="tmSeg" title="Zeitpunkt für die Suche">
+        <button data-t="now">Jetzt</button><button data-t="dep">Ab</button><button data-t="arr">An</button>
+      </div>
+      <input type="time" id="tmInp" title="Abfahrt bzw. Ankunft">
+      <button class="icon" id="tmClear" type="button" title="Uhrzeit löschen – wieder „Jetzt“" hidden>✕</button>
+    </div>
+    <div class="zielbox" id="startBox">
+      <label class="citychk" title="Nur Haltestellen in dieser Stadt vorschlagen – Haken raus für eine andere Stadt">
+        <input type="checkbox" id="startCityChk" checked><span id="startCityName">Kiel</span>
+      </label>
+      <input type="text" id="startCityInp" placeholder="Stadt" autocomplete="off" hidden>
+      <input type="text" id="startInp" placeholder="Start: mein Standort" autocomplete="off" aria-autocomplete="list" aria-controls="startList">
+      <button class="icon" id="startClear" type="button" title="Start löschen – wieder vom aktuellen Standort" hidden>✕</button>
+      <div class="sug" id="startList" role="listbox" hidden></div>
+    </div>
+    <div class="zielbox" id="zielBox">
+      <label class="citychk" title="Nur Haltestellen in dieser Stadt vorschlagen – Haken raus für eine andere Stadt">
+        <input type="checkbox" id="zielCityChk" checked><span id="zielCityName">Kiel</span>
+      </label>
+      <input type="text" id="zielCityInp" placeholder="Stadt" autocomplete="off" hidden>
+      <input type="text" id="zielInp" placeholder="Ziel …" autocomplete="off" aria-autocomplete="list" aria-controls="zielList">
+      <button class="icon" id="zielClear" type="button" title="Ziel löschen" hidden>✕</button>
+      <div class="sug" id="zielList" role="listbox" hidden></div>
+    </div>
+  </div>
 </header>
 
 <main>
@@ -274,7 +287,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v16';
+const VERSION = 'v17';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -1054,6 +1067,8 @@ async function tripsAny(depLid, toKey, when, arrive = false) {
   }).filter(Boolean);
 }
 
+let locOpen = false; // Standort-Details auf der Ziel-Seite eingeklappt
+document.addEventListener('toggle', e => { if (e.target.classList && e.target.classList.contains('locinfo')) locOpen = e.target.open; }, true);
 let homeState = { stops: [], sel: 0, coords: null, dest: 'home', walk: null, opts: [], favRows: [] };
 
 // Luftlinie in Metern
@@ -1168,7 +1183,9 @@ async function renderHome() {
     : homeState.atHome
     ? `<div class="sub">Standort: <b class="ok">Zuhause</b> (${esc(homeState.how)}) · <a href="#" id="notHome">Ich bin nicht zuhause</a></div>`
     : `<div class="sub">Standort: ${esc(homeState.how)}${acc ? ` (± ${fmtDist(acc)})` : ''}${acc > 1000 ? ' – <span class="warn">sehr ungenau, Haltestellen evtl. falsch</span>' : ''} · <a href="#" id="isHome">Ich bin zuhause</a></div>`;
-  let head = homeState.fixed ? locLine : locLine + `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips;
+  const locSum = homeState.fixed ? `Start: ${esc(stop.name)}` : homeState.atHome ? 'Standort: Zuhause' : `Ab ${esc(stop.name)} (${stop.dist} m)`;
+  let head = `<details class="locinfo"${locOpen ? ' open' : ''}><summary>${locSum}</summary><div>`
+    + (homeState.fixed ? locLine : locLine + `<div class="sub">Nächste Haltestelle: <b>${esc(stop.name)}</b> (${stop.dist} m Luftlinie)</div>` + chips) + '</div></details>';
   if (homeState.atHome && homeState.dest === 'home') { box.innerHTML = locLine + '<div class="ok" style="font-weight:600">Du bist zuhause.</div>'; return; }
   const startKey = keyByName(stop.name);
   if (startKey && destKeys.includes(startKey)) {
@@ -1582,6 +1599,20 @@ function setupFromLink() {
 }
 setupFromLink();
 window.addEventListener('hashchange', () => { if (setupFromLink()) refresh(true); });
+// „Mehr“: Datum, Uhrzeit, Start und Ziel ausklappen
+function updateMoreBadge() {
+  const active = (selDay && !sameDay(selDay, new Date())) || timeMode !== 'now' || !!startKey || !!zielKey;
+  $('#moreBtn').classList.toggle('active', active);
+  $('#moreBtn').title = active ? 'Es ist ein Datum, eine Uhrzeit, ein Start oder ein Ziel gesetzt' : 'Datum, Uhrzeit, Start und Ziel';
+}
+$('#moreBtn').onclick = () => {
+  const open = !document.querySelector('header').classList.contains('moreopen');
+  document.querySelector('header').classList.toggle('moreopen', open);
+  $('#moreBtn').setAttribute('aria-expanded', String(open));
+  $('#moreBtn').textContent = open ? 'Weniger ▴' : 'Mehr ▾';
+  updateMoreBadge();
+};
+setInterval(updateMoreBadge, 1500);
 selDay = defaultDay();
 applyView();
 detectHomeForView();
