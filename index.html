@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mein Fahrplan · v17</title>
+<title>Mein Fahrplan · v18</title>
 <style>
   :root{
     --bg:#f4f5f7; --card:#fff; --ink:#14181f; --muted:#6b7280; --line:#e5e7eb;
@@ -16,6 +16,7 @@
       --ok:#4ade80; --warn:#fbbf24; --bad:#f87171; --bus:#3e4e66; --rail:#7c4ab8; }
   }
   *{box-sizing:border-box}
+  [hidden]{display:none!important}
   body{margin:0;font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
   header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
   header h1{font-size:17px;margin:0 8px 0 0;font-weight:700}
@@ -164,6 +165,9 @@
   details.locinfo summary::after{content:" ▾"}
   details.locinfo[open] summary::after{content:" ▴"}
   details.locinfo > div{margin-top:4px}
+  .notice{margin-top:10px;padding:8px 12px;border-radius:8px;background:var(--warnbg);border-left:4px solid var(--warn);font-weight:600}
+  .wishbox{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:14px;color:var(--muted)}
+  .wishbox.on label{color:var(--accent);font-weight:700}
   dialog{border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);max-width:560px;width:calc(100% - 32px)}
   dialog label{display:block;margin:10px 0 4px;font-weight:600;font-size:13px}
   dialog input{width:100%}
@@ -173,7 +177,7 @@
 </head>
 <body>
 <header>
-  <h1>Mein Fahrplan <small>v17</small></h1>
+  <h1>Mein Fahrplan <small>v18</small></h1>
   <button class="btn homeviewbtn" id="homeViewBtn" hidden title="Zuhause-Ansicht: Abfahrten in deiner Nähe">⌂ Zuhause</button>
   <div class="seg goseg" id="goSeg" title="Vom aktuellen Standort aus">
     <button data-go="home">⌂ Nach Hause</button><button data-go="school">Zur Schule</button><button data-go="work">Zur Arbeit</button>
@@ -236,11 +240,17 @@
       </div>
     </div>
     <div id="calInfo" class="sub" style="margin-top:6px"></div>
+    <div id="dayNotice" class="notice" hidden></div>
   </section>
 
   <section class="card" id="commuteCard">
     <div class="daybar"><h2 id="commuteTitle" style="margin:0">Mein Weg</h2><span class="spacer"></span>
       <button class="btn delaybtn" id="delayBtn" title="Alternativen zeigen, falls der Anschluss nicht klappt">Verspätungsmodus</button></div>
+    <div class="wishbox" id="wishBox">
+      <label for="wishInp">Ankommen bis</label>
+      <input type="time" id="wishInp" title="Gewünschte Ankunft an diesem Tag">
+      <button class="icon" id="wishClear" type="button" title="Wunschzeit löschen – wieder der normale Weg" hidden>✕</button>
+    </div>
     <div id="commute">…</div>
   </section>
 
@@ -287,7 +297,7 @@
 /* =========================================================
    Konfiguration
    ========================================================= */
-const VERSION = 'v17';
+const VERSION = 'v18';
 const GATE = 'https://nahsh.hafas.cloud/gate';
 const AUTH = { type: 'AID', aid: 'nahsh' };
 const CLIENT = { id: 'NAHSH', type: 'WEB', name: 'webapp', l: 'vs_nahsh', v: '20000' };
@@ -331,7 +341,7 @@ const FAVS = [
 // Feste Pendelwege
 const COMMUTES = {
   school: {
-    title: 'Berufsschule – zum 1. Block',
+    title: 'Berufsschule – zum 1. Block', usualArr: '07:15',
     legs: [
       { from: 'klausdorfer', to: 'karlstal',   time: '06:49' },
       { from: 'karlstal',    to: 'langseeBus', time: '07:05', line: '31' },
@@ -340,7 +350,7 @@ const COMMUTES = {
     alt: { kind: 'via', vias: ['karlstal', 'werft', 'gablenz'], to: 'langseeBus' },
   },
   work: {
-    title: 'Arbeit',
+    title: 'Arbeit', usualArr: '07:55',
     legs: [
       { from: 'nissen', to: 'hummel',  time: '06:49', line: '22' },
       { from: 'hummel', to: 'projens', line: '41', afterPrev: true }, // erste 41 nach Ankunft der 22
@@ -352,6 +362,9 @@ const COMMUTES = {
 
 const DEFAULT_SETTINGS = { icsUrl: '', kwSchool: 'Berufsschule', kwOff: 'Urlaub', home: ['nissen', 'klausdorfer'] };
 const MIN_CHG = 5; // Mindest-Umstiegszeit in Minuten (Nach Hause / Schule / Arbeit)
+// Gewünschte Ankunft an einzelnen Tagen (gilt auf PC und Handy; in der App änderbar)
+const DAY_WISH = { '20261228': { work: '06:17' } };
+const BOARD_DAY_START = 5; // andere Tage: Abfahrten ab 5 Uhr zeigen
 const DELAY_MIN_CHG = 2; // Verspätungsmodus: mind. 2 min (mit Echtzeit) zum Umsteigen
 // Zuhause-Ansicht: Abfahrten dieser Haltestellen, in dieser Reihenfolge
 const BOARD_STOPS = [
@@ -588,6 +601,17 @@ function dayInfo(day) {
 /* =========================================================
    HAFAS
    ========================================================= */
+// Hinweise auf Sonderfahrpläne (Feiertage usw.) merken: Text -> Gültigkeit
+const notices = new Map();
+function collectNotices(res) {
+  for (const m of (res && res.common && res.common.himL) || [])
+    if (/sonderfahrpl|samstagsfahrplan|sonntagsfahrplan|ferienfahrplan/i.test(m.head || '')) notices.set(m.head, [m.sDate || '0', m.eDate || '9']);
+}
+function renderNotice() {
+  const d = ymd(selDay), l = [...notices].filter(([, [a, b]]) => d >= a && d <= b).map(([t]) => t);
+  $('#dayNotice').hidden = !l.length;
+  $('#dayNotice').innerHTML = l.map(t => '⚠ ' + esc(t)).join('<br>');
+}
 async function hafas(meth, req) {
   const body = { id: 'mf' + Date.now(), ver: '1.68', lang: 'deu', auth: AUTH, client: CLIENT, formatted: false, svcReqL: [{ meth, req }] };
   const r = await fetch(GATE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -599,6 +623,7 @@ async function hafas(meth, req) {
     if (s.err === 'H890' || s.err === 'H9380') return { common: {}, outConL: [] }; // keine Verbindung gefunden
     throw new Error(s.errTxt || s.err);
   }
+  collectNotices(s.res);
   return s.res;
 }
 
@@ -630,7 +655,7 @@ async function trips(fromKey, toKey, when, { railOnly = false, num = 5, ctxScr =
     for (const m of [...(con.msgL || []), ...(jny.msgL || [])]) {
       if (m.type === 'HIM' && himL[m.himX]) {
         const h = himL[m.himX]; const t = h.head || h.text;
-        if (t && !msgs.includes(t)) msgs.push(t);
+        if (t && !msgs.includes(t) && !notices.has(t)) msgs.push(t);
       }
     }
     return {
@@ -659,7 +684,7 @@ const dayTag = d => sameDay(d, selDay) ? '' : `<span class="tag">${WD[d.getDay()
 const lineCls = t => (t.cls & (1 | 2 | 4 | 8 | 16)) ? 'line rail' : 'line';
 function delayHtml(t) {
   if (t.cancelled) return '<span class="bad">fällt aus</span>';
-  if (!t.hasRT) return '<span class="tag">–</span>';
+  if (!t.hasRT) return '<span class="tag" title="Planzeit – für diese Fahrt gibt es noch keine Echtzeit">Plan</span>';
   if (t.delay <= 0) return '<span class="ok">pünktl.</span>';
   return `<span class="${t.delay >= 5 ? 'bad' : 'warn'}">+${t.delay}</span>`;
 }
@@ -689,17 +714,69 @@ function renderDayCard() {
   return info;
 }
 
+/* ---------- Mein Weg nach gewünschter Ankunft ---------- */
+const wishKey = mode => 'wish_' + mode + '_' + ymd(selDay);
+function getWish(mode) {
+  const saved = store.get(wishKey(mode), null);           // '' = bewusst gelöscht
+  if (saved !== null) return saved;
+  return (DAY_WISH[ymd(selDay)] || {})[mode] || '';
+}
+function syncWish(mode) {
+  const box = $('#wishBox'); box.hidden = mode === 'off'; if (mode === 'off') return;
+  const w = getWish(mode), inp = $('#wishInp');
+  if (document.activeElement !== inp) inp.value = w;
+  $('#wishClear').hidden = !w; box.classList.toggle('on', !!w);
+}
+function setWish(v) { const mode = dayInfo(selDay).mode; store.set(wishKey(mode), v); syncWish(mode); refresh(); }
+async function commuteOptions(destKeys, when, arrive) {
+  const all = await Promise.all(settings().home.filter(k => S[k]).flatMap(h => destKeys.map(d =>
+    tripsAny(`A=1@L=${S[h].id}@`, d, when, arrive, DELAY_MIN_CHG).catch(() => null))));
+  if (all.every(x => x === null)) throw new Error('nah.sh ist gerade nicht erreichbar');
+  const seen = new Set();
+  // laut Plan mind. 5 min Umstieg; wird der Umstieg durch Verspätung knapper, bleibt die Fahrt sichtbar
+  return all.flatMap(x => x || []).filter(o => sameDay(o.depS, selDay) && o.planGap >= MIN_CHG).filter(o => {
+    const k = o.rides.map(r => r.line + +r.depS).join('|'); if (seen.has(k)) return false; seen.add(k); return true;
+  });
+}
+async function renderByArrival(box, mode, plan, hhmm, replacement) {
+  const [h, m] = hhmm.split(':'), lim = new Date(selDay); lim.setHours(+h, +m, 0, 0);
+  const dests = [plan.legs[plan.legs.length - 1].to];
+  const day = ymd(selDay);
+  const before = (await commuteOptions(dests, lim, true)).filter(o => o.arrS <= lim).sort((a, b) => b.depS - a.depS || a.chg - b.chg);
+  const best = before.find(o => !o.cancelled && o.minGap >= 1) || null;
+  const from = best ? new Date(best.depS.getTime() + 60000) : new Date(lim.getTime() - 60 * 60000);
+  const later = (await commuteOptions(dests, from, false)).filter(o => !o.cancelled && o.arrS > lim).sort((a, b) => a.arrS - b.arrS || b.depS - a.depS);
+  if (day !== ymd(selDay)) return;
+  const live = o => o.rides.some(r => r.hasRT);
+  let html = replacement ? '<div class="msg">Deine normale Fahrt steht an diesem Tag nicht im Fahrplan. Das ist der Ersatz:</div>' : '';
+  if (best) {
+    html += `<div class="summary"><span>Los</span><span class="big">${hm(best.dep)}</span>${sameDay(selDay, new Date()) ? `<span class="sub">${inMin(best.dep)}</span>` : ''}<span>Ankunft</span><span class="big">${hm(best.arr)}</span></div>`
+      + optHtml(best, true, false, -1, `an bis ${hhmm}`);
+    if (best.minGap < MIN_CHG) html += `<div class="xfer bg-warn">⚠ Umstieg durch Verspätung nur noch ${best.minGap} min</div>`;
+    if (!live(best)) html += '<div class="tag">Planzeiten – Echtzeit kommt erst kurz vor der Fahrt.</div>';
+  } else html += `<div class="err">Keine Verbindung gefunden, die bis ${esc(hhmm)} ankommt.</div>`;
+  const prev = best ? before.find(o => o !== best && !o.cancelled && o.depS < best.depS) : null;
+  if (prev) html += '<h2 style="margin:12px 0 0">Eine früher</h2>' + optHtml(prev, false);
+  if (later[0]) html += `<h2 style="margin:12px 0 0">${best ? 'Falls du sie verpasst' : 'Nächste danach'}</h2>` + optHtml(later[0], false);
+  $('#delayBtn').classList.toggle('on', false);
+  box.innerHTML = html;
+}
 async function renderCommute(info) {
+  syncWish(info.mode);
+  $('#delayBtn').hidden = info.mode === 'off' || !!getWish(info.mode);
   const box = $('#commute'), card = $('#commuteCard');
   if (info.mode === 'off') {
     $('#commuteTitle').textContent = 'Mein Weg';
+    $('#wishBox').hidden = true;
     box.innerHTML = `<div class="sub">Heute kein Pendelweg (${esc(info.reason)}). Unten findest du alle Favoriten.</div>`;
     return;
   }
   const plan = COMMUTES[info.mode];
   $('#commuteTitle').textContent = 'Mein Weg · ' + plan.title;
-  box.innerHTML = '<div class="sub">Lade Echtzeitdaten…</div>';
+  box.innerHTML = '<div class="sub">Lade Verbindungen…</div>';
   try {
+    const wish = getWish(info.mode);
+    if (wish) { await renderByArrival(box, info.mode, plan, wish, false); return; }
     const legsOut = [];
     let prevArr = null;
     for (const leg of plan.legs) {
@@ -716,6 +793,8 @@ async function renderCommute(info) {
       legsOut.push({ leg, pick, alts, target });
       prevArr = pick ? { planned: pick.arrS, real: pick.arr } : { planned: target, real: target };
     }
+    // normale Fahrt gibt es an dem Tag nicht (Sonderfahrplan): automatisch Ersatz suchen
+    if (!legsOut[0].pick) { await renderByArrival(box, info.mode, plan, plan.usualArr, true); return; }
     let html = '';
     const first = legsOut[0].pick, last = legsOut[legsOut.length - 1].pick;
     if (first && last) {
@@ -830,6 +909,8 @@ async function delayAlternatives(plan, legsOut) {
     ${o.walk ? ` → ${o.walk.min} min zu Fuß (${fmtDist(o.walk.dist)}) bis ${esc(goal)}` : ''}
     · <span class="${o.buf < 3 ? 'warn' : 'ok'}">${o.buf} min Umstieg</span></div></div>`).join('');
 }
+$('#wishInp').addEventListener('change', e => { if (e.target.value) setWish(e.target.value); });
+$('#wishClear').onclick = () => { $('#wishInp').value = ''; setWish(''); };
 $('#delayBtn').onclick = () => { delayMode = !delayMode; $('#delayBtn').classList.toggle('on', delayMode); renderCommute(dayInfo(selDay)); };
 
 /* ---------- Zeitwahl: Jetzt / Ab / An ---------- */
@@ -838,7 +919,7 @@ function queryTime() {
   const now = new Date();
   if (timeMode === 'now' || !timeVal) {
     if (sameDay(selDay, now)) return now;
-    const d = new Date(selDay); d.setHours(6, 0, 0, 0); return d;
+    const d = new Date(selDay); d.setHours(BOARD_DAY_START, 0, 0, 0); return d;
   }
   const [h, m] = timeVal.split(':'); const d = new Date(selDay); d.setHours(+h, +m, 0, 0); return d;
 }
@@ -848,7 +929,7 @@ const favTimeBase = queryTime;
 function timeLabel() {
   if (arriveMode()) return `· Ankunft bis ${timeVal}${sameDay(selDay, new Date()) ? '' : ' am ' + selDay.toLocaleDateString('de-DE')}`;
   if (!nowMode()) return `· Abfahrt ab ${timeVal}${sameDay(selDay, new Date()) ? '' : ' am ' + selDay.toLocaleDateString('de-DE')}`;
-  return sameDay(selDay, new Date()) ? '· ab jetzt' : `· ab ${selDay.toLocaleDateString('de-DE')} 06:00`;
+  return sameDay(selDay, new Date()) ? '· ab jetzt' : `· ab ${selDay.toLocaleDateString('de-DE')} ${pad(BOARD_DAY_START)}:00`;
 }
 
 function favKey(f) { return f.from + '>' + f.to; }
@@ -1034,11 +1115,11 @@ async function nearbyStops(c) {
   return (res.locL || []).filter(l => l.type === 'S').map(l => ({ name: l.name, lid: l.lid, dist: l.dist }));
 }
 // Verbindungen mit Umstieg (mind. MIN_CHG min), ohne Fußweg zur Haltestelle
-async function tripsAny(depLid, toKey, when, arrive = false) {
+async function tripsAny(depLid, toKey, when, arrive = false, minChg = MIN_CHG) {
   const req = {
     depLocL: [{ lid: depLid, type: 'S' }], arrLocL: [{ lid: `A=1@L=${S[toKey].id}@`, type: 'S' }],
     outDate: ymd(when), outTime: `${pad(when.getHours())}${pad(when.getMinutes())}00`,
-    outFrwd: !arrive, maxChg: 4, minChgTime: MIN_CHG, numF: 5, getPasslist: false, getPolyline: false,
+    outFrwd: !arrive, maxChg: 4, minChgTime: minChg, numF: 5, getPasslist: false, getPolyline: false,
     gisFltrL: [{ mode: 'FB', profile: { type: 'F', linDistRouting: false, maxdist: 0 }, type: 'M', meta: 'foot_speed_normal' }],
   };
   const res = await hafas('TripSearch', req);
@@ -1050,7 +1131,7 @@ async function tripsAny(depLid, toKey, when, arrive = false) {
       const depR = hTime(con.date, sec.dep.dTimeR), arrR = hTime(con.date, sec.arr.aTimeR);
       if (sec.type !== 'JNY') return { walk: true, type: sec.type, from, to, dep: depR || depS, arr: arrR || arrS };
       const prod = prodL[sec.jny.prodX] || {};
-      const msgs = (sec.jny.msgL || []).filter(m => m.type === 'HIM' && himL[m.himX]).map(m => himL[m.himX].head || himL[m.himX].text);
+      const msgs = (sec.jny.msgL || []).filter(m => m.type === 'HIM' && himL[m.himX]).map(m => himL[m.himX].head || himL[m.himX].text).filter(t => !notices.has(t));
       return { walk: false, from, to, line: prod.number || prod.name || '?', cls: prod.cls || 0, dir: sec.jny.dirTxt || '',
         depS, depR, arrS, arrR, dep: depR || depS, arr: arrR || arrS,
         delay: depR ? minutes(depR - depS) : null, hasRT: !!depR,
@@ -1060,10 +1141,11 @@ async function tripsAny(depLid, toKey, when, arrive = false) {
     const rides = secs.filter(x => !x.walk);
     if (!rides.length) return null;
     // tatsächliche Umstiegszeiten (mit Echtzeit) prüfen
-    let minGap = Infinity;
+    let minGap = Infinity, planGap = Infinity;
+    for (let i = 1; i < rides.length; i++) planGap = Math.min(planGap, minutes(rides[i].depS - rides[i - 1].arrS));
     for (let i = 1; i < rides.length; i++) minGap = Math.min(minGap, minutes(rides[i].dep - rides[i - 1].arr));
     return { secs, rides, to: toKey, depLid, dep: rides[0].dep, arr: rides[rides.length - 1].arr, chg: rides.length - 1,
-      minGap, cancelled: rides.some(r => r.cancelled) };
+      minGap, planGap, arrS: rides[rides.length - 1].arrS, depS: rides[0].depS, cancelled: rides.some(r => r.cancelled) };
   }).filter(Boolean);
 }
 
@@ -1428,8 +1510,8 @@ $('#startClear').onclick = () => setStart(null);
    Zuhause-Ansicht: Abfahrten in der Nähe
    ========================================================= */
 let atHomeNow = false, viewMode = 'all', favOpen = false;
-async function stationBoard(key, when, dirKey) {
-  const req = { type: 'DEP', stbLoc: { lid: `A=1@L=${S[key].id}@`, type: 'S' }, maxJny: 30, dur: 120,
+async function stationBoard(key, when, dirKey, dur = 180) {
+  const req = { type: 'DEP', stbLoc: { lid: `A=1@L=${S[key].id}@`, type: 'S' }, maxJny: 60, dur,
     date: ymd(when), time: `${pad(when.getHours())}${pad(when.getMinutes())}00` };
   if (dirKey) req.dirLoc = { lid: `A=1@L=${S[dirKey].id}@`, type: 'S' };
   const res = await hafas('StationBoard', req);
@@ -1461,6 +1543,11 @@ async function renderBoard() {
       const hbfSet = new Set([...toBus, ...toRail].map(t => t.jid)), wellSet = new Set(toWell.map(t => t.jid));
       const future = all.filter(t => t.dep >= new Date(when.getTime() - 60000)
         && (!cfg.lines || cfg.lines.includes(t.line)) && (!cfg.railOnly || isRail(t)));
+      if (!future.length) {
+        // ganzen Tag prüfen: fährt hier heute gar nichts oder nur später?
+        const rest = (await stationBoard(k, when, null, 1080)).filter(t => t.dep >= when && sameDay(t.depS, selDay) && (!cfg.lines || cfg.lines.includes(t.line)) && (!cfg.railOnly || isRail(t)));
+        return `<div class="bstop"><h3>${esc(S[k].name)}</h3><div class="none sub">${rest.length ? `Nächste Abfahrt erst um ${hm(rest[0].depS)} (${esc(rest[0].line)} ${esc(rest[0].dir)}).` : sameDay(when, new Date()) ? 'Hier fährt heute nichts mehr.' : 'Hier fährt an diesem Tag nichts.'}</div></div>`;
+      }
       const nine = future.filter(t => t.line === '9'), rest = future.filter(t => t.line !== '9');
       let html = `<div class="bstop"><h3>${esc(S[k].name)}</h3><div class="bcols">
         <div class="bcol"><h4>→ Richtung Hauptbahnhof</h4>${boardRows(rest.filter(t => hbfSet.has(t.jid)))}</div>
@@ -1471,7 +1558,8 @@ async function renderBoard() {
       return html + '</div>';
     } catch (e) { return `<div class="bstop"><h3>${esc(S[k].name)}</h3><div class="err">${esc(e.message)}</div></div>`; }
   }));
-  box.innerHTML = '<div class="boardgrid">' + parts.join('') + '</div>';
+  const plan = sameDay(selDay, new Date()) ? '' : '<div class="tag" style="margin-bottom:8px">Planzeiten – Echtzeit gibt es für diesen Tag noch nicht.</div>';
+  box.innerHTML = plan + '<div class="boardgrid">' + parts.join('') + '</div>';
 }
 function applyView() {
   const home = viewMode === 'home';
@@ -1516,16 +1604,20 @@ function syncDayControls() {
   $('#dateInp').value = isoDate(selDay);
   document.querySelectorAll('#daySeg button').forEach(b => b.classList.toggle('on', sameDay(addDays(today, +b.dataset.d), selDay)));
 }
-let busy = false;
+let busy = false, again = false;
 async function refresh(forceCal = false) {
-  if (busy) return; busy = true;
-  $('#status').textContent = 'aktualisiere…';
-  syncDayControls();
-  await loadCalendar(forceCal);
-  const info = renderDayCard();
-  await Promise.all([renderPins(), renderCommute(info), renderFavs(info.mode), renderBoard(), $('#homeCard').classList.contains('show') && homeState.stops.length ? renderHome() : null]);
-  $('#status').textContent = 'Stand ' + hm(new Date());
-  busy = false;
+  if (busy) { again = true; return; } // z. B. Tag gewechselt, während noch geladen wird
+  busy = true;
+  try {
+    $('#status').textContent = 'aktualisiere…';
+    syncDayControls(); renderNotice();
+    await loadCalendar(forceCal);
+    const info = renderDayCard();
+    await Promise.all([renderPins(), renderCommute(info), renderFavs(info.mode), renderBoard(), $('#homeCard').classList.contains('show') && homeState.stops.length ? renderHome() : null]);
+    renderNotice();
+    $('#status').textContent = 'Stand ' + hm(new Date());
+  } finally { busy = false; }
+  if (again) { again = false; await refresh(); }
 }
 
 // Bedienelemente
